@@ -2,7 +2,6 @@
 Shortening + analytics routes (mounted under /api).
 """
 import hashlib
-import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
@@ -61,13 +60,6 @@ async def shorten(
     """Create a new short URL."""
     # Rate-limit per IP before doing any DB work.
     client_ip = get_client_ip(request)
-    if settings.CLIENT_IP_DEBUG:
-        h = request.headers
-        logging.getLogger("clientip").warning(
-            "clientip chosen=%s xff=%r peer=%s cf=%r tci=%r xri=%r",
-            client_ip, h.get("x-forwarded-for"), request.client.host if request.client else None,
-            h.get("cf-connecting-ip"), h.get("true-client-ip"), h.get("x-real-ip"),
-        )
     limiter = get_rate_limiter(cache)
     try:
         await limiter.check(client_ip)

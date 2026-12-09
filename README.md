@@ -703,7 +703,7 @@ Backend (`backend/.env.example`):
 | `RATE_LIMIT_MAX_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | Per-IP throttle |
 | `CACHE_DEFAULT_TTL` | Default Redis TTL for cached URLs (seconds) |
 | `JWT_SECRET` | **Required outside development**, at least 32 characters (the app refuses to boot otherwise, whatever `APP_ENV` says about the default). e.g. `openssl rand -hex 32` |
-| `TRUSTED_PROXY_COUNT` | Reverse proxies in front of the app (default `1`). The client IP is the Nth entry from the right of `X-Forwarded-For`. Use `0` to ignore the header |
+| `TRUSTED_PROXY_COUNT` | Reverse proxies in front of the app (default `1`). The client IP is the Nth entry from the right of `X-Forwarded-For`. **On Render use `3`** (its requests arrive as `client, Cloudflare edge, Render proxy`). Use `0` to ignore the header |
 | `BLOCKED_DOMAINS` | Comma-separated domains that cannot be shortened (subdomains included). Loopback / private IPs, `localhost` and links back to the service itself are always refused |
 | `SAFE_BROWSING_API_KEY` | Optional Google Safe Browsing key. When set, destinations flagged as malware / phishing are refused at creation (fails open if the API is down) |
 | `REPORT_BLOCK_THRESHOLD` | Distinct reporters needed to block a link automatically (default `5`) |

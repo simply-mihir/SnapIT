@@ -54,8 +54,6 @@ class Settings(BaseSettings):
     # Nth entry from the RIGHT of X-Forwarded-For (entries to the left are
     # attacker-controlled). 0 = ignore forwarding headers, use the socket peer.
     TRUSTED_PROXY_COUNT: int = Field(default=1)
-    # Temporary diagnostics: log the forwarding headers seen on /api/shorten.
-    CLIENT_IP_DEBUG: bool = Field(default=False)
 
     # Abuse controls. Comma-separated hostnames; subdomains are blocked too.
     BLOCKED_DOMAINS: str = Field(default="")
