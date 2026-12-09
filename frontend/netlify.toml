@@ -1,0 +1,7 @@
+# Netlify bills 15 credits for every production deploy, so only build when the
+# frontend actually changed. Netlify runs this command from the base directory
+# (frontend/); exit code 0 means "nothing to build, skip" and a skipped build
+# is free. A non-zero exit (changes found, or no previous build to compare to)
+# builds as normal. This file itself is excluded so editing it never costs a build.
+[build]
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)netlify.toml'"

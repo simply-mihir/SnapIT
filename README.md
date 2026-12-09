@@ -11,7 +11,7 @@
       <img src="https://github.com/simply-mihir/SnapIT/actions/workflows/deploy.yml/badge.svg" alt="CI & Deploy">
     </a>
     <a href="https://github.com/simply-mihir/SnapIT/releases">
-      <img src="https://img.shields.io/badge/Latest_Release-v1.5.0-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release">
+      <img src="https://img.shields.io/badge/Latest_Release-v1.5.1-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release">
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License">
@@ -98,7 +98,7 @@ Accounts are an **optional add-on**: anyone can shorten a link with no sign-up, 
 -  **Abuse controls** — optional Google Safe Browsing check at creation, internal / self-referencing targets refused, domain blocklist, and a public report form that switches a link off automatically after several distinct reporters
 -  **Email verification & password reset** — optional, via Brevo's free tier. Links are single-purpose signed tokens: confirmation lasts 24 h, a reset link lasts 1 h and works once (it dies as soon as the password changes), and resetting signs out every device
 -  **Account security** — scrypt password hashing, signed JWT sessions, Google ID-token verification (audience / issuer / verified-email checks), no username enumeration on login
--  **CI/CD** — GitHub Actions runs tests + build, redeploys Render and Netlify, and waits until the live backend reports the pushed commit
+-  **CI/CD** — GitHub Actions runs tests + build, redeploys Render, and waits until the live backend reports the pushed commit; Netlify builds the frontend only when `frontend/` changes (see [Netlify credits](#netlify-credits))
 -  **Stateless backend** — horizontally scalable, all state in Postgres + Redis
 -  **Containerized** — `docker compose up` for zero-friction local development
 -  **Offline test suite** — 55 pytest-asyncio tests with SQLite + fakeredis, no external services needed
@@ -161,6 +161,7 @@ graph TB
 
     subgraph CI[" CI/CD"]
         GH["GitHub Actions<br/>test · build · deploy"]
+        Repo["GitHub repo<br/>(push to main)"]
     end
 
     subgraph Ext[" External (optional)"]
@@ -189,7 +190,7 @@ graph TB
     Render -. "URL check on create" .-> SafeB
 
     GH -- "deploy hook" --> Render
-    GH -- "build hook" --> Netlify
+    Repo -- "Git push (frontend/ only)" --> Netlify
 
     Browser -. "ID token" .-> Google
     Render -. "verify ID token" .-> Google
@@ -784,9 +785,9 @@ Deploying SnapIT for **$0/month**:
    - Headers: `apikey: <publishable or anon key>` (Supabase → Project Settings → API Keys; this key is public by design). Add `Authorization: Bearer <key>` only if you use the legacy JWT-style `anon` key, because new `sb_publishable_…` keys are not valid Bearer tokens. **Never** use the `secret` / `service_role` key
    - Expect status `200` (RLS returns `[]`, which still counts as a request to the project). Enable failure notifications.
 
-8. **CI/CD (GitHub Actions):** [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on every push to `main`: backend tests → frontend build → redeploy Render → redeploy Netlify → wait until the live backend reports the pushed commit (`/health/live` includes `commit`). Watch it on the repo's **Actions** tab or the **Deployments** panel on the repo home page. Pull requests only run tests + build. One-time setup:
+8. **CI/CD (GitHub Actions):** [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on every push to `main`: backend tests → frontend build → redeploy Render → wait until the live backend reports the pushed commit (`/health/live` includes `commit`). Watch it on the repo's **Actions** tab or the **Deployments** panel on the repo home page. Pull requests only run tests + build. One-time setup:
    - **Render:** service → Settings → *Deploy Hook* → copy the URL. Also set *Auto-Deploy* to **Off** so the workflow is the only thing deploying (otherwise every push deploys twice, and untested code can ship).
-   - **Netlify:** project → Build & deploy → *Build hooks* → add one for `main` → copy the URL. (If a Netlify build hook isn't available, the job skips with a warning and Netlify's own Git integration keeps deploying on push.)
+   - **Netlify:** leave Netlify's normal Git integration on and do **not** add a build hook (see [Netlify credits](#netlify-credits)).
    - **GitHub:** repo → Settings → Secrets and variables → Actions:
 
      *Secrets* tab (hook URLs act like passwords):
@@ -794,7 +795,6 @@ Deploying SnapIT for **$0/month**:
      | Secret | Value |
      | :--- | :--- |
      | `RENDER_DEPLOY_HOOK_URL` | Render deploy hook URL |
-     | `NETLIFY_BUILD_HOOK_URL` | Netlify build hook URL (optional, see above) |
 
      *Variables* tab (public URLs, shown as deployment links):
 
@@ -826,6 +826,15 @@ Deploying SnapIT for **$0/month**:
       ```
 
       Check it with `select jobid, jobname, schedule, active from cron.job;`. To fire it once by hand, run the same `net.http_get(...)` and then `select status_code, left(content, 80) from net._http_response order by id desc limit 1;` (expect `200` and `{"status":"ok","checks":{"db":true,"redis":true}}`). Remove it with `select cron.unschedule('snapit-wake-backend');`. It touches none of your tables and sends no secrets. The cron-job.org ping from step 6 also wakes the backend if you set that up; this one just does not depend on any account outside Supabase.
+
+
+### Netlify credits
+
+Netlify's free plan is credit-based: every **production deploy costs 15 credits** out of a small monthly allowance, and when it runs out, production deploys are paused until the next billing cycle (the live site keeps serving). To make a month of development fit:
+
+- **One trigger only.** Netlify's Git integration builds on every push. Do not also add a Netlify build hook from GitHub Actions: every commit then builds twice.
+- **Skip commits that do not touch the frontend.** [`frontend/netlify.toml`](frontend/netlify.toml) has an `ignore` command that compares `frontend/` between the last built commit and the new one. README, docs, backend and workflow-only commits are skipped, and skipped builds are free.
+- Deploy Previews only run for pull requests, so they cost nothing unless you open one.
 
 ---
 

@@ -1,7 +1,12 @@
 name: CI & Deploy
 
-# On every push to main: test -> build -> redeploy backend (Render) and
-# frontend (Netlify) -> confirm the new version is live.
+# On every push to main: test -> build -> redeploy the backend (Render) ->
+# confirm the new version is live.
+#
+# The frontend is NOT deployed from here. Netlify builds it through its own Git
+# integration, and frontend/netlify.toml skips every commit that does not touch
+# frontend/ (each Netlify production deploy costs 15 of the free plan's credits).
+# Do not add a Netlify build hook as well: that builds every commit twice.
 # Status shows up on the repo's Actions tab, the commit's check mark, and the
 # "Deployments" panel on the repo home page.
 #
@@ -100,24 +105,3 @@ jobs:
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL }}
         run: curl --fail --silent --show-error --max-time 60 "${BACKEND_URL%/}/health/ready"
-
-  deploy-frontend:
-    name: Deploy frontend (Netlify)
-    needs: [backend-tests, frontend-build]
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment:
-      name: frontend-production
-      url: ${{ vars.FRONTEND_URL }}
-    steps:
-      - name: Trigger Netlify build
-        env:
-          HOOK: ${{ secrets.NETLIFY_BUILD_HOOK_URL }}
-        run: |
-          if [ -z "$HOOK" ]; then
-            echo "::warning::NETLIFY_BUILD_HOOK_URL is not set, skipping. Netlify's own Git integration (if enabled) still deploys on push."
-            exit 0
-          fi
-          curl --fail --silent --show-error -X POST -d '{}' "$HOOK" > /dev/null
-          echo "Netlify build requested"
