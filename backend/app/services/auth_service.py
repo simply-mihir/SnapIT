@@ -1,10 +1,11 @@
 """
 Account logic: register, password login, Google login.
 """
-import re
+import asyncio
 from typing import Optional
 
-import httpx
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +15,6 @@ from app.core.exceptions import AuthError, UserExistsError
 from app.core.security import hash_password, verify_password
 from app.models.user import User
 
-_GOOGLE_TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
 _GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
 
 
@@ -98,15 +98,22 @@ class AuthService:
 
     @staticmethod
     async def _verify_google_token(credential: str) -> dict:
-        """Verify a Google ID token via Google's tokeninfo endpoint."""
+        """
+        Verify a Google ID token locally with google-auth: signature against
+        Google's public keys, expiry and audience. (Blocking network fetch of
+        the keys, so it runs in a worker thread.)
+        """
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(_GOOGLE_TOKENINFO, params={"id_token": credential})
-        except httpx.HTTPError:
-            raise AuthError("Could not reach Google to verify sign-in.")
-        if resp.status_code != 200:
+            info = await asyncio.to_thread(
+                google_id_token.verify_oauth2_token,
+                credential,
+                google_requests.Request(),
+                settings.GOOGLE_CLIENT_ID,
+            )
+        except ValueError:
             raise AuthError("Invalid Google credential.")
-        info = resp.json()
+        except Exception:
+            raise AuthError("Could not verify Google sign-in right now.")
         if info.get("aud") != settings.GOOGLE_CLIENT_ID:
             raise AuthError("Google credential was issued for a different app.")
         if info.get("iss") not in _GOOGLE_ISSUERS:

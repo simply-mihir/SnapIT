@@ -24,8 +24,11 @@ from app.services.rate_limiter import RateLimiter
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-async def _limit(request: Request, cache: CacheClient) -> None:
-    """Throttle credential attempts per IP (brute-force protection)."""
+async def _limit(request: Request, cache: CacheClient, account: str | None = None) -> None:
+    """
+    Throttle credential attempts (brute-force protection): per IP, and, when an
+    account name is known, per account too, so rotating IPs does not help.
+    """
     limiter = RateLimiter(
         cache=cache,
         max_requests=settings.AUTH_RATE_LIMIT_MAX_REQUESTS,
@@ -33,6 +36,8 @@ async def _limit(request: Request, cache: CacheClient) -> None:
     )
     try:
         await limiter.check(f"auth:{get_client_ip(request)}")
+        if account:
+            await limiter.check(f"authuser:{account.strip().lower()[:64]}")
     except RateLimitExceededError as e:
         raise HTTPException(
             status_code=429, detail=str(e), headers={"Retry-After": str(e.retry_after)}
@@ -41,7 +46,7 @@ async def _limit(request: Request, cache: CacheClient) -> None:
 
 def _auth_response(user: User) -> AuthResponse:
     return AuthResponse(
-        access_token=create_access_token(user.id),
+        access_token=create_access_token(user.id, user.token_version),
         user=UserOut.model_validate(user),
     )
 
@@ -59,7 +64,7 @@ async def register(
     db: AsyncSession = Depends(get_session),
     cache: CacheClient = Depends(get_cache),
 ) -> AuthResponse:
-    await _limit(request, cache)
+    await _limit(request, cache, payload.username)
     try:
         user = await AuthService(db).register(payload.username, payload.password)
     except UserExistsError as e:
@@ -74,7 +79,7 @@ async def login(
     db: AsyncSession = Depends(get_session),
     cache: CacheClient = Depends(get_cache),
 ) -> AuthResponse:
-    await _limit(request, cache)
+    await _limit(request, cache, payload.username)
     try:
         user = await AuthService(db).login(payload.username, payload.password)
     except AuthError as e:
@@ -95,6 +100,17 @@ async def google_login(
     except AuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
     return _auth_response(user)
+
+
+@router.post("/logout-all", status_code=204)
+async def logout_all(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> None:
+    """Revoke every session of this account (all existing tokens stop working)."""
+    user.token_version += 1
+    db.add(user)
+    await db.commit()
 
 
 @router.get("/me", response_model=UserOut)

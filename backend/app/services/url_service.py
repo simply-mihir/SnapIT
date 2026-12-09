@@ -7,8 +7,9 @@ touching the core logic.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import urlparse
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +27,7 @@ from app.core.utils import (
     is_valid_alias,
     is_valid_url,
     normalize_url,
+    target_host_problem,
 )
 from app.models.url import URL
 from app.services.cache import CacheClient
@@ -58,6 +60,13 @@ class URLService:
         original_url = normalize_url(original_url)
         if not is_valid_url(original_url):
             raise InvalidURLError("Invalid URL. Must be http(s) and well-formed.")
+        problem = target_host_problem(
+            original_url,
+            own_host=urlparse(settings.BASE_URL).hostname or "",
+            blocked=settings.blocked_domains_list,
+        )
+        if problem:
+            raise InvalidURLError(problem)
 
         if custom_alias is not None:
             if not is_valid_alias(custom_alias):
@@ -140,6 +149,22 @@ class URLService:
         # Step 4: repopulate cache.
         ttl = self._cache_ttl_for(url)
         await self.cache.set_url(url.short_id, url.original_url, ttl_seconds=ttl)
+
+        # Race guard: if the owner paused the link between our DB read and the
+        # cache write above, the pause's cache delete may have run BEFORE our
+        # write and the stale entry would survive for days. Re-check the flag
+        # (cache misses only, never the hot path) and undo our write if needed.
+        # Ordering argument: pause commits, then deletes. Either our re-read sees
+        # the pause (we delete), or it precedes the commit (their delete follows
+        # our write).
+        still_active = (
+            await self.db.execute(select(URL.is_active).where(URL.id == url.id))
+        ).scalar_one_or_none()
+        if not still_active:
+            await self.cache.delete_url(url.short_id)
+            if url.custom_alias and url.custom_alias != url.short_id:
+                await self.cache.delete_url(url.custom_alias)
+            raise URLDisabledError(f"Short URL '{short_id}' has been disabled.")
         return url.original_url
 
     # ----- Accounts: history + pause/resume -----
@@ -177,6 +202,19 @@ class URLService:
         if url.custom_alias and url.custom_alias != url.short_id:
             await self.cache.delete_url(url.custom_alias)
         return url
+
+    async def delete_link(self, short_id: str, user_id: int) -> None:
+        """Permanently delete one of your links (and, via cascade, its clicks)."""
+        url = await self._find_by_short_id_or_alias(short_id)
+        if url is None or url.user_id != user_id:
+            raise URLNotFoundError(f"Short URL '{short_id}' not found.")
+        sid, alias = url.short_id, url.custom_alias
+        await self.db.execute(delete(ClickEvent).where(ClickEvent.short_id == sid))
+        await self.db.delete(url)
+        await self.db.commit()
+        await self.cache.delete_url(sid)
+        if alias and alias != sid:
+            await self.cache.delete_url(alias)
 
     # ----- Analytics -----
 

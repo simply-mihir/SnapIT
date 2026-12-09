@@ -105,4 +105,11 @@ async def init_db() -> None:
             )
             # Supabase exposes public tables over its REST API; lock the new
             # table down so the anon key can never read password hashes.
-            await conn.exec_driver_sql("ALTER TABLE users ENABLE ROW LEVEL SECURITY")
+            await conn.exec_driver_sql(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER "
+                "NOT NULL DEFAULT 0"
+            )
+            # Lock down every table: the backend's own role bypasses RLS, while
+            # Supabase's public REST API (anon/authenticated roles) gets nothing.
+            for table in ("users", "urls", "click_events"):
+                await conn.exec_driver_sql(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")

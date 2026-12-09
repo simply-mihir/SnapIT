@@ -41,20 +41,21 @@ def verify_password(password: str, stored: Optional[str]) -> bool:
         return False
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, token_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user_id),
+        "tv": token_version,
         "iat": now,
         "exp": now + timedelta(days=settings.JWT_EXPIRE_DAYS),
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256")
 
 
-def decode_access_token(token: str) -> Optional[int]:
-    """Returns the user id, or None if the token is invalid/expired."""
+def decode_access_token(token: str) -> Optional[tuple[int, int]]:
+    """Returns (user id, token version), or None if invalid/expired."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
-        return int(payload["sub"])
+        return int(payload["sub"]), int(payload.get("tv", 0))
     except Exception:
         return None

@@ -7,6 +7,7 @@ Wiring:
 - Three routers: api/shorten+analytics, health, and the redirect catch-all
   (mounted last so /api and /health take precedence).
 """
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -20,6 +21,7 @@ from app.services.cache import cache
 from app.observability import setup_observability
 from app.db.database import engine
 from app.services.event_consumer import consumer as event_consumer
+from app.services.retention import run_retention_loop
 
 logging.basicConfig(
     level=logging.INFO if not settings.DEBUG else logging.DEBUG,
@@ -32,20 +34,16 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Start/stop Redis + DB + event consumer; create tables on first boot."""
     logger.info("Starting %s (env=%s)", settings.APP_NAME, settings.APP_ENV)
-    if (
-        settings.APP_ENV.lower() not in ("development", "dev", "test", "testing")
-        and settings.JWT_SECRET.startswith("dev-insecure")
-    ):
-        # Tokens signed with the public default could be forged by anyone.
-        raise RuntimeError("Set JWT_SECRET to a long random string (e.g. `openssl rand -hex 32`).")
     await cache.connect()
     await init_db()
     await event_consumer.start()
+    retention_task = asyncio.create_task(run_retention_loop())
     logger.info("Startup complete.")
     try:
         yield
     finally:
         logger.info("Shutting down...")
+        retention_task.cancel()
         await event_consumer.stop()
         await cache.disconnect()
 
@@ -61,7 +59,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

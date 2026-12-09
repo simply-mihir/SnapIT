@@ -99,19 +99,30 @@ async def shorten(
 async def analytics(
     short_id: str,
     service: URLService = Depends(get_url_service),
+    user: Optional[User] = Depends(get_optional_user),
 ) -> URLAnalytics:
-    """Return click count, timestamps, and breakdowns for a short link."""
+    """
+    Click count, timestamps, and breakdowns for a short link.
+
+    Links owned by an account: only the owner can see analytics (anyone else
+    gets 404, so existence is not leaked). Anonymous links have no owner, so
+    they stay readable, but only as aggregate counts, with no referrers or
+    per-click events.
+    """
     try:
         url = await service.get_analytics(short_id)
     except URLNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    if url.user_id is not None and (user is None or user.id != url.user_id):
+        raise HTTPException(status_code=404, detail=f"Short URL '{short_id}' not found.")
+    detailed = url.user_id is not None
 
     # Aggregations from click_events
     by_device = await service.get_click_breakdown(short_id, ClickEvent.device, limit=10)
     by_browser = await service.get_click_breakdown(short_id, ClickEvent.browser, limit=10)
     by_os = await service.get_click_breakdown(short_id, ClickEvent.os, limit=10)
-    by_referrer = await service.get_click_breakdown(short_id, ClickEvent.referrer, limit=5)
-    recent_clicks = await service.get_recent_clicks(short_id, limit=10)
+    by_referrer = await service.get_click_breakdown(short_id, ClickEvent.referrer, limit=5) if detailed else []
+    recent_clicks = await service.get_recent_clicks(short_id, limit=10) if detailed else []
 
     return URLAnalytics(
         short_id=url.short_id,
@@ -175,3 +186,16 @@ async def update_link(
     except URLNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return _link_out(url)
+
+
+@router.delete("/links/{short_id}", status_code=204)
+async def delete_link(
+    short_id: str,
+    user: User = Depends(get_current_user),
+    service: URLService = Depends(get_url_service),
+) -> None:
+    """Permanently delete one of your links."""
+    try:
+        await service.delete_link(short_id, user.id)
+    except URLNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))

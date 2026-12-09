@@ -80,11 +80,11 @@ Accounts are an **optional add-on**: anyone can shorten a link with no sign-up, 
 -  **Sub-50ms redirects** — Redis cache-aside with negative caching for unknown short IDs
 -  **Custom aliases** — race-safe uniqueness enforced by Postgres unique index, with reserved-keyword filtering
 -  **Flexible expiration** — TTL specified in minutes, hours, or days; expired links return `410 Gone`
--  **Per-IP rate limiting** — Redis fixed-window counters with `Retry-After` headers (a stricter limit also guards register / login attempts)
+-  **Per-IP rate limiting** — Redis fixed-window counters with `Retry-After` headers (the client IP is read from the right of `X-Forwarded-For` via `TRUSTED_PROXY_COUNT`, so it can't be spoofed; register / login are also throttled per account)
 -  **URL validation** — `http`/`https` only, malformed URLs rejected at the schema layer
 -  **QR code generation** — every short URL renders an inline QR, downloadable as PNG
 -  **Optional accounts** — sign in with Google or username + password; anonymous shortening is unchanged and never requires a sign-up
--  **Link history** — every link created while signed in, with status (Active / Paused / Expired), click count and expiry, so a lost short link can always be found again
+-  **Link history** — every link created while signed in, with status (Active / Paused / Expired), click count and expiry, search, and delete, so a lost short link can always be found again
 -  **Pause / resume** — owners can disable a link instantly (visitors get `403`, even if it was cached) and re-enable it later
 -  **Light & dark theme** — custom Tailwind palette with serif headings and glassmorphic UI
 
@@ -93,12 +93,12 @@ Accounts are an **optional add-on**: anyone can shorten a link with no sign-up, 
 -  **Distributed tracing** — OpenTelemetry instrumentation across FastAPI → SQLAlchemy → asyncpg → Redis
 -  **Production metrics** — Grafana Cloud dashboard with P50/P95/P99 latency, error rate, CPU, memory, GC activity
 -  **Dashboard-as-code** — Grafana JSON committed to repo at [`docs/grafana/service-health.json`](docs/grafana/service-health.json)
--  **Postgres Row-Level Security** — locks down Supabase's auto-generated public REST API (the `users` table is protected automatically at startup)
+-  **Postgres Row-Level Security** — locks down Supabase's auto-generated public REST API (enabled automatically on `users`, `urls` and `click_events` at startup)
 -  **Account security** — scrypt password hashing, signed JWT sessions, Google ID-token verification (audience / issuer / verified-email checks), no username enumeration on login
 -  **CI/CD** — GitHub Actions runs tests + build, redeploys Render and Netlify, and waits until the live backend reports the pushed commit
 -  **Stateless backend** — horizontally scalable, all state in Postgres + Redis
 -  **Containerized** — `docker compose up` for zero-friction local development
--  **Offline test suite** — 23 pytest-asyncio tests with SQLite + fakeredis, no external services needed
+-  **Offline test suite** — 42 pytest-asyncio tests with SQLite + fakeredis, no external services needed
 
 ### 1.1 Screenshots
 
@@ -260,7 +260,7 @@ sequenceDiagram
     Producer->>Stream: XADD short_id, ts, ua, referrer
     Note right of Producer: Returns immediately<br/>(non-blocking)
 
-    loop every 5 min (BLOCK_MS = 300000)
+    loop every ~45 s (BLOCK_MS = 45000)
         Consumer->>Stream: XREADGROUP snapit-consumers
         alt  Events available
             Stream-->>Consumer: up to 100 events
@@ -379,7 +379,7 @@ sequenceDiagram
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/shorten` | Create a short URL (optionally with custom alias + expiration). Anonymous; attaches to your history if a bearer token is sent |
-| `GET`  | `/api/analytics/{short_id}` | Retrieve enriched analytics — clicks, device/browser/OS breakdown, recent events |
+| `GET`  | `/api/analytics/{short_id}` | Analytics: clicks, device/browser/OS breakdown, referrers, recent events. Owner-only for links created while signed in; anonymous links expose aggregate counts only |
 | `GET`  | `/{short_id}` | 302 Redirect to original (404 if missing, 403 if paused by its owner, 410 if expired) |
 | `POST` | `/api/auth/register` | *Optional accounts.* Create a username + password account → JWT |
 | `POST` | `/api/auth/login` | Sign in with username + password → JWT |
@@ -388,6 +388,8 @@ sequenceDiagram
 | `GET`  | `/api/auth/me` | Current user (requires `Authorization: Bearer <jwt>`) |
 | `GET`  | `/api/me/links` | The signed-in user's link history, newest first |
 | `PATCH`| `/api/links/{short_id}` | Owner only. Body `{"is_active": false}` pauses a link, `true` resumes it |
+| `DELETE`| `/api/links/{short_id}` | Owner only. Permanently deletes a link and its click events (`204`) |
+| `POST` | `/api/auth/logout-all` | Revokes every session of the signed-in account (`204`) |
 | `GET`  | `/health/live` | Liveness probe — process is alive; also reports the deployed `commit` |
 | `GET`  | `/health/ready` | Readiness probe — verifies Postgres + Redis reachable |
 | `GET`  | `/docs` | OpenAPI Swagger UI (auto-generated) |
@@ -557,7 +559,7 @@ Send the token on later calls as `Authorization: Bearer <jwt>`.
 | `google_sub` | `varchar(64)` | Unique, nullable |
 | `created_at` | `timestamptz` | Default `now()` |
 
-RLS is enabled on `users` at startup so Supabase's public REST API can never expose password hashes. `init_db()` also adds the new `urls` columns to existing databases with `ADD COLUMN IF NOT EXISTS`, so upgrading needs no manual migration.
+RLS is enabled on `users`, `urls` and `click_events` at startup, so Supabase's public REST API can never expose password hashes or click data (the backend's own database role bypasses RLS). `init_db()` also adds the new `urls` columns to existing databases with `ADD COLUMN IF NOT EXISTS`, so upgrading needs no manual migration.
 
 ### Table: `click_events` (fact)
 
@@ -600,7 +602,7 @@ docker compose up --build
 
 The backend auto-creates DB tables on first boot via `init_db()` for local-dev convenience.
 
-**Accounts locally:** username + password sign-in works out of the box (the dev `JWT_SECRET` default is allowed when `APP_ENV=development`). To try Google sign-in, set `GOOGLE_CLIENT_ID` on the backend and add `http://localhost:3000` under *Authorized JavaScript origins* in your Google OAuth client.
+**Accounts locally:** username + password sign-in works out of the box (with `APP_ENV=development` and no `JWT_SECRET`, a random per-process secret is generated, so sessions reset on restart). To try Google sign-in, set `GOOGLE_CLIENT_ID` on the backend and add `http://localhost:3000` under *Authorized JavaScript origins* in your Google OAuth client.
 
 ---
 
@@ -622,7 +624,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-23 tests cover shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, click-count analytics, and the accounts feature: register / login, Google sign-in (mocked), ownership isolation, anonymous shortening staying unchanged, pause → `403` even when the link was cached, and resume → `302`. The same suite runs on every push in GitHub Actions (Python 3.11).
+42 tests cover shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, click-count analytics, and the accounts feature: register / login, Google sign-in (mocked), ownership isolation, anonymous shortening staying unchanged, pause → `403` even when the link was cached, and resume → `302`. Hardening is covered too: JWT-secret rules, spoofed `X-Forwarded-For`, per-account login throttling, owner-only analytics, link deletion, session revocation, blocked destinations, the pause/cache race, friendly error pages and click retention. The same suite runs on every push in GitHub Actions (Python 3.11).
 
 ---
 
@@ -691,7 +693,10 @@ Backend (`backend/.env.example`):
 | `CORS_ORIGINS` | Comma-separated allowed frontend origins |
 | `RATE_LIMIT_MAX_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | Per-IP throttle |
 | `CACHE_DEFAULT_TTL` | Default Redis TTL for cached URLs (seconds) |
-| `JWT_SECRET` | **Required outside development** (app refuses to boot with the default). Long random string, e.g. `openssl rand -hex 32` |
+| `JWT_SECRET` | **Required outside development**, at least 32 characters (the app refuses to boot otherwise, whatever `APP_ENV` says about the default). e.g. `openssl rand -hex 32` |
+| `TRUSTED_PROXY_COUNT` | Reverse proxies in front of the app (default `1`). The client IP is the Nth entry from the right of `X-Forwarded-For`. Use `0` to ignore the header |
+| `BLOCKED_DOMAINS` | Comma-separated domains that cannot be shortened (subdomains included). Loopback / private IPs, `localhost` and links back to the service itself are always refused |
+| `CLICK_RETENTION_DAYS` | Click events older than this are deleted daily (default `90`, `0` keeps everything) |
 | `GOOGLE_CLIENT_ID` | Optional. Google OAuth *Web* client ID; enables "Continue with Google". Add your Netlify URL under *Authorized JavaScript origins* |
 | `JWT_EXPIRE_DAYS` | Session lifetime in days (default `30`) |
 | `AUTH_RATE_LIMIT_MAX_REQUESTS` | Max register / login attempts per IP per rate-limit window (default `10`) |
@@ -807,7 +812,7 @@ Click analytics are decoupled from the redirect hot path via Redis Streams. Each
 
 **Delivery semantics:** at-least-once, via Redis consumer groups. `XACK` fires only after successful DB commit — crashes redeliver, never lose.
 
-**Exposed via API:** `GET /api/analytics/{short_id}` returns aggregated breakdowns (device, browser, OS, top referrers) plus the 10 most recent click events with full dimensions.
+**Exposed via API:** `GET /api/analytics/{short_id}` returns aggregated breakdowns (device, browser, OS, top referrers) plus the 10 most recent click events with full dimensions. For links owned by an account only the owner can read it; anonymous links return aggregate counts only.
 
 For an architectural deep-dive, see [Release v1.3.0](https://github.com/simply-mihir/SnapIT/releases/tag/v1.3.0).
 
@@ -818,12 +823,13 @@ For an architectural deep-dive, see [Release v1.3.0](https://github.com/simply-m
 The service is production-deployed, but a few items would tighten it further before scaling beyond current traffic:
 
 - **Migrations:** `init_db()` runs on startup for zero-friction dev and current production needs; it also applies the small idempotent `ADD COLUMN IF NOT EXISTS` changes the accounts feature needs. Swap for explicit Alembic migrations once schema changes become frequent.
-- **Accounts — known limits:** sessions are JWTs kept in the browser's `localStorage` (30 days; no server-side revocation yet), and there is no password reset or email verification (both need an email provider). Deleting links and claiming previously anonymous links are also not implemented.
+- **Accounts — known limits:** sessions are JWTs kept in the browser's `localStorage` (30 days). "Sign out on all devices" revokes them server-side, but there is no password reset or email verification (both need an email provider), and previously anonymous links can't be claimed (there is no proof of ownership).
 - **Secrets:** rotating `JWT_SECRET` signs everyone out. Keep Render's *Auto-Deploy* off so only the CI workflow deploys tested commits.
 - **High Availability:** the backend is stateless (state lives in Postgres + Redis), so it scales horizontally without code changes. To go from single-instance to multi-instance, run Uvicorn with multiple workers behind a reverse proxy. Redis consumer groups automatically load-balance the click-event stream across all consumers.
 - **Consumer isolation:** the Redis Streams consumer currently runs in-process with FastAPI. Splitting it into a dedicated worker service would let the redirect dyno and analytics worker scale independently — same `XREADGROUP` flow, just a separate process.
-- **Data retention:** add a nightly cleanup job to delete expired URL rows (`expires_at < now() - interval '7 days'`) and aged click events (e.g. `occurred_at < now() - interval '90 days'`) to keep Postgres lean.
-- **Consumer block tuning:** `BLOCK_MS` is set to 5 minutes — sized to keep Redis command count well within Upstash's free tier while preserving at-least-once semantics. Tune lower for higher analytics freshness if traffic warrants.
+- **Data retention:** click events older than `CLICK_RETENTION_DAYS` (default 90) are deleted daily by a background task. Expired URL rows are kept so their short IDs stay reserved; add a cleanup job if you want them removed.
+- **Abuse:** there is no malicious-URL scanning (e.g. Google Safe Browsing) or report button. Per-IP rate limits, `BLOCKED_DOMAINS` and refusal of internal / self-referencing targets are the current defences.
+- **Consumer block tuning:** `BLOCK_MS` is 45 seconds — sized to keep the Redis command count well within Upstash's free tier while preserving at-least-once semantics. Tune it in `services/event_consumer.py` if you need fresher analytics.
 - **Observability cost tuning:** OpenTelemetry's metric export interval is set to 60s (vs. the SDK default of 15s) and OTLP exports use gzip compression — sized to keep outbound telemetry within Render's free-tier 5 GB/month egress cap while preserving 100% trace sampling. Observability cost is tuned against actual platform limits, not set-and-forget — metric cadence and on-wire compression are deliberate engineering decisions, not defaults.
 
 ---

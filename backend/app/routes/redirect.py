@@ -6,7 +6,7 @@ Click analytics are produced as Redis Stream events; a background consumer
 materializes them into the click_events table asynchronously.
 """
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.core.exceptions import URLDisabledError, URLExpiredError, URLNotFoundError
 from app.routes.deps import get_url_service
@@ -14,6 +14,36 @@ from app.services.event_producer import EventProducer, get_event_producer
 from app.services.url_service import URLService
 
 router = APIRouter(tags=["redirect"])
+
+_PAGES = {
+    403: ("Link paused", "The owner of this link has paused it. Try again later."),
+    404: ("Link not found", "This short link does not exist. Check the address and try again."),
+    410: ("Link expired", "This short link has expired and is no longer available."),
+}
+
+
+def _error(request: Request, code: int, detail: str):
+    """Browsers get a small friendly page; API clients keep the JSON error."""
+    if "text/html" in request.headers.get("accept", ""):
+        title, msg = _PAGES.get(code, ("Unavailable", detail))
+        html = (
+            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>{title} · SnapIT</title>"
+            "<body style=\"margin:0;min-height:100vh;display:grid;place-items:center;background:#faf8f3;"
+            "color:#141414;font-family:Georgia,serif;text-align:center;padding:24px\">"
+            f"<main><p style='letter-spacing:.3em;font:12px system-ui;text-transform:uppercase;color:#8a6d3b'>{code}</p>"
+            f"<h1 style='font-size:44px;margin:.2em 0'>{title}</h1>"
+            f"<p style='font:16px system-ui;color:#555;max-width:380px;margin:0 auto'>{msg}</p></main>"
+        )
+        return HTMLResponse(html, status_code=code)
+    return None
+
+
+def _fail(request: Request, code: int, detail: str):
+    page = _error(request, code, detail)
+    if page is not None:
+        return page
+    raise HTTPException(status_code=code, detail=detail)
 
 
 @router.get(
@@ -41,11 +71,11 @@ async def redirect(
     try:
         original_url = await service.resolve(short_id)
     except URLNotFoundError:
-        raise HTTPException(status_code=404, detail="Short URL not found")
+        return _fail(request, 404, "Short URL not found")
     except URLDisabledError:
-        raise HTTPException(status_code=403, detail="This link has been disabled by its owner")
+        return _fail(request, 403, "This link has been disabled by its owner")
     except URLExpiredError:
-        raise HTTPException(status_code=410, detail="Short URL has expired")
+        return _fail(request, 410, "Short URL has expired")
 
     # Fire-and-forget analytics — publishes to Redis stream; consumer
     # processes asynchronously. Never blocks the redirect.

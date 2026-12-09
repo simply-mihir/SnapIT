@@ -150,25 +150,33 @@ async def test_google_login_creates_and_reuses_account(app_client, monkeypatch):
 
 
 async def test_google_token_audience_checked(monkeypatch):
-    import httpx
     from app.core.config import settings
     from app.core.exceptions import AuthError
+    from app.services import auth_service
     from app.services.auth_service import AuthService
 
     monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "mine")
 
-    class FakeResp:
-        status_code = 200
-        def json(self):
-            return {"aud": "someone-else", "iss": "accounts.google.com",
-                    "email_verified": "true", "sub": "1"}
+    def fake_verify(token, request, audience):
+        return {"aud": "someone-else", "iss": "accounts.google.com",
+                "email_verified": True, "sub": "1"}
 
-    class FakeClient:
-        def __init__(self, *a, **k): ...
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): ...
-        async def get(self, *a, **k): return FakeResp()
+    monkeypatch.setattr(auth_service.google_id_token, "verify_oauth2_token", fake_verify)
+    with pytest.raises(AuthError):
+        await AuthService._verify_google_token("tok")
 
-    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+
+async def test_google_token_invalid_rejected(monkeypatch):
+    from app.core.config import settings
+    from app.core.exceptions import AuthError
+    from app.services import auth_service
+    from app.services.auth_service import AuthService
+
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "mine")
+
+    def bad(token, request, audience):
+        raise ValueError("bad signature")
+
+    monkeypatch.setattr(auth_service.google_id_token, "verify_oauth2_token", bad)
     with pytest.raises(AuthError):
         await AuthService._verify_google_token("tok")
