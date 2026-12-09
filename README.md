@@ -111,15 +111,23 @@ Accounts are an **optional add-on**: anyone can shorten a link with no sign-up, 
     <td align="center"><img src="docs/screenshots/home-light.png" alt="Home page (light, anonymous)" /><br /><sub><b>Home</b> — light theme, anonymous</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/login-dark.png" alt="Sign in page" /><br /><sub><b>Sign in</b> — username &amp; password or Google (optional)</sub></td>
-    <td align="center"><img src="docs/screenshots/history-dark.png" alt="Link history (dark)" /><br /><sub><b>Link history</b> — status, clicks, pause / resume</sub></td>
+    <td align="center"><img src="docs/screenshots/login-dark.png" alt="Sign in page" /><br /><sub><b>Sign in</b> — username &amp; password or Google, with “Forgot your password?”</sub></td>
+    <td align="center"><img src="docs/screenshots/history-dark.png" alt="Link history (dark)" /><br /><sub><b>Link history</b> — search, status, clicks, pause / resume / delete</sub></td>
   </tr>
   <tr>
-    <td align="center" colspan="2"><img src="docs/screenshots/history-light.png" alt="Link history (light)" width="60%" /><br /><sub><b>Link history</b> — light theme (a paused link is dimmed with a Resume button)</sub></td>
+    <td align="center"><img src="docs/screenshots/history-light.png" alt="Link history (light)" /><br /><sub><b>Link history</b> — light theme (a paused link is dimmed with a Resume button)</sub></td>
+    <td align="center"><img src="docs/screenshots/account-light.png" alt="Account settings (light)" /><br /><sub><b>Account</b> — add and confirm an email address</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/forgot-dark.png" alt="Forgot password page (dark)" /><br /><sub><b>Forgot password</b> — request a reset link by email</sub></td>
+    <td align="center"><img src="docs/screenshots/reset-light.png" alt="Reset password page (light)" /><br /><sub><b>Reset password</b> — choose a new password from the emailed link</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/screenshots/report-dark.png" alt="Report a link page (dark)" /><br /><sub><b>Report a link</b> — flag abusive links; several reports switch one off</sub></td>
   </tr>
 </table>
 
-> Screenshots were captured against a local dev instance, which is why short links show `localhost`.
+> Screenshots were captured against a local dev instance, which is why short links show `localhost` (email was stubbed, nothing was sent).
 
 ---
 
@@ -692,7 +700,7 @@ SnapIT/
 │   └── Dockerfile
 ├── docs/
 │   ├── demo.gif                          # Demo recording shown at the top of this README
-│   ├── screenshots/                      # UI screenshots (home, login, history; dark + light)
+│   ├── screenshots/                      # UI screenshots (home, login, history, account, forgot/reset, report)
 │   ├── grafana/service-health.json       # Dashboard-as-code
 │   ├── grafana-dashboard.png             # Dashboard screenshot
 │   └── design/
