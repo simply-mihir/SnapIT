@@ -11,7 +11,7 @@
       <img src="https://github.com/simply-mihir/SnapIT/actions/workflows/deploy.yml/badge.svg" alt="CI & Deploy">
     </a>
     <a href="https://github.com/simply-mihir/SnapIT/releases">
-      <img src="https://img.shields.io/badge/Latest_Release-v1.4.0-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release">
+      <img src="https://img.shields.io/badge/Latest_Release-v1.5.0-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release">
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License">
@@ -147,6 +147,8 @@ graph TB
 
     subgraph Automation[" Keep-alive"]
         Cron["cron-job.org<br/>health ping + Supabase keep-alive"]
+        PgCron["Supabase pg_cron<br/>3-day backend wake-up<br/>(keeps the Brevo key active)"]
+        WeeklyGH["GitHub Actions<br/>weekly wake-up"]
     end
 
     subgraph CI[" CI/CD"]
@@ -155,6 +157,8 @@ graph TB
 
     subgraph Ext[" External (optional)"]
         Google["Google Identity<br/>sign-in"]
+        Brevo["Brevo<br/>reset + confirmation email"]
+        SafeB["Google Safe Browsing<br/>link check"]
     end
 
     Browser -- "HTTPS" --> Netlify
@@ -171,6 +175,10 @@ graph TB
 
     Cron -- "GET /health/ready" --> Render
     Cron -- "REST ping every 12h<br/>(prevents auto-pause)" --> Postgres
+    PgCron -- "GET /health/ready<br/>every 3 days" --> Render
+    WeeklyGH -- "GET /health/ready<br/>weekly" --> Render
+    Render -. "send mail + daily<br/>key keep-alive call" .-> Brevo
+    Render -. "URL check on create" .-> SafeB
 
     GH -- "deploy hook" --> Render
     GH -- "build hook" --> Netlify
@@ -188,8 +196,8 @@ graph TB
     class Netlify,Render edge
     class Postgres,Redis data
     class Grafana obs
-    class Cron,GH auto
-    class Google ext
+    class Cron,PgCron,WeeklyGH,GH auto
+    class Google,Brevo,SafeB ext
 ```
 
 Each layer has a single, well-defined responsibility. The backend is stateless — all session and analytics state lives in Postgres + Redis — so it scales horizontally without code changes.
@@ -745,7 +753,7 @@ Deploying SnapIT for **$0/month**:
 | Cache + Streams (Redis) | Upstash | 256 MB storage | 500K commands / month |
 | Frontend (Next.js) | Netlify | static (CDN-served) | 100 GB bandwidth / month |
 | Observability | Grafana Cloud | fully hosted | 10K metrics<br/>50 GB traces<br/>14 days retention |
-| Keep-alive | cron-job.org | fully hosted | 14,400 executions / day |
+| Keep-alive | cron-job.org<br/>+ Supabase `pg_cron`<br/>+ GitHub Actions | fully hosted | 14,400 executions / day<br/>(`pg_cron` and Actions are free) |
 | CI/CD | GitHub Actions | hosted runners | free for public repos |
 
 ### Setup steps
@@ -789,7 +797,27 @@ Deploying SnapIT for **$0/month**:
 
 9. **Google sign-in (optional):** In [Google Cloud Console](https://console.cloud.google.com) → *Google Auth Platform*: configure Branding (app name + support email) and publish the app → *Clients* → **Create client** → type *Web application* → add your Netlify URL (and `http://localhost:3000` for local dev) under **Authorized JavaScript origins** → copy the **Client ID** into Render as `GOOGLE_CLIENT_ID`. The frontend picks it up from `/api/auth/config`, so no Netlify variable is needed. Without it, the Google button is simply hidden and username + password sign-in still works.
 
-10. **Email for password reset (optional):** create a free [Brevo](https://www.brevo.com) account → *Senders, Domains & Dedicated IPs* → add and verify one sender address (you click a link Brevo emails you; no domain needed) → *SMTP & API* → create an **API key** → on Render set `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and `FRONTEND_URL` (your Netlify URL), then use *Manual Deploy → Deploy latest commit*. Render only loads new variables on a deploy, not on *Restart*. Without a custom domain, some mail providers may file the messages under spam. **Brevo disables API keys after 90 days without a request**, and reset mail can be rare, so the backend makes one read-only Brevo call at startup and daily while running (`services/email_keepalive.py`), and a weekly GitHub Actions job (`keepalive.yml`, needs the `BACKEND_URL` repository variable) wakes the sleeping free-tier service so that call always happens. Create the key with *No expiration*.
+10. **Email for password reset (optional):** create a free [Brevo](https://www.brevo.com) account → *Senders, Domains & Dedicated IPs* → add and verify one sender address (you click a link Brevo emails you; no domain needed) → *SMTP & API* → create an **API key** → on Render set `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and `FRONTEND_URL` (your Netlify URL), then use *Manual Deploy → Deploy latest commit*. Render only loads new variables on a deploy, not on *Restart*. Without a custom domain, some mail providers may file the messages under spam. Create the key with *No expiration* (and *Restricted* access: only **Transactional email**). Brevo still disables any key that goes 90 days without a request, which step 11 prevents.
+
+11. **Keep the Brevo API key alive (no manual rotation):** Brevo disables an API key after **90 days without a request**, even if it has no expiry date, and password-reset mail can be rare. Three independent layers prevent that, so no single service has to keep working:
+    - **In the backend** (`services/email_keepalive.py`): one read-only Brevo call (`GET /v3/smtp/blockedContacts?limit=1`) every time the service starts and once a day while it runs. Failures are logged as `Brevo keep-alive got HTTP …` and never break anything.
+    - **GitHub Actions** (`.github/workflows/keepalive.yml`): every Monday it requests `/health/ready`, which wakes the sleeping free-tier backend so the startup call above always happens. It needs the `BACKEND_URL` repository variable (already used by the deploy workflow). GitHub disables scheduled workflows in a repository with no commits for 60 days, so do not rely on this layer alone.
+    - **Supabase `pg_cron`** (independent of GitHub): run this once in *Supabase → SQL Editor*. It installs the two built-in extensions and schedules a request every third day at 06:00 UTC:
+
+      ```sql
+      create extension if not exists pg_cron with schema pg_catalog;
+      create extension if not exists pg_net  with schema extensions;
+
+      select cron.schedule(
+        'snapit-wake-backend',
+        '0 6 */3 * *',
+        $$select net.http_get(
+            url := 'https://<your-backend>.onrender.com/health/ready',
+            timeout_milliseconds := 60000)$$
+      );
+      ```
+
+      Check it with `select jobid, jobname, schedule, active from cron.job;`. To fire it once by hand, run the same `net.http_get(...)` and then `select status_code, left(content, 80) from net._http_response order by id desc limit 1;` (expect `200` and `{"status":"ok","checks":{"db":true,"redis":true}}`). Remove it with `select cron.unschedule('snapit-wake-backend');`. It touches none of your tables and sends no secrets. The cron-job.org ping from step 6 also wakes the backend if you set that up; this one just does not depend on any account outside Supabase.
 
 ---
 
