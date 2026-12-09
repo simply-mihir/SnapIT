@@ -44,12 +44,13 @@ export default function Layout({ children, width = "max-w-xl" }) {
                 <Link href="/history" className={pillCls}>
                   History
                 </Link>
-                <span
-                  className="hidden sm:inline-flex max-w-[140px] truncate text-xs text-ink-700/70 dark:text-cream-100/60"
-                  title={user.display_name || user.username || user.email}
+                <Link
+                  href="/account"
+                  className="hidden sm:inline-flex max-w-[140px] truncate text-xs text-ink-700/70 dark:text-cream-100/60 hover:text-ink-900 dark:hover:text-cream-50"
+                  title="Account settings"
                 >
                   {user.display_name || user.username || user.email}
-                </span>
+                </Link>
                 <button onClick={signOut} className={pillCls}>
                   Sign out
                 </button>

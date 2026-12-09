@@ -96,11 +96,12 @@ Accounts are an **optional add-on**: anyone can shorten a link with no sign-up, 
 -  **Postgres Row-Level Security** — locks down Supabase's auto-generated public REST API (enabled automatically on `users`, `urls` and `click_events` at startup)
 -  **Claim your old links** — links created anonymously stay claimable: the browser keeps a per-link secret and attaches them to your account when you sign in (only a hash is stored server-side)
 -  **Abuse controls** — optional Google Safe Browsing check at creation, internal / self-referencing targets refused, domain blocklist, and a public report form that switches a link off automatically after several distinct reporters
+-  **Email verification & password reset** — optional, via Brevo's free tier. Links are single-purpose signed tokens: confirmation lasts 24 h, a reset link lasts 1 h and works once (it dies as soon as the password changes), and resetting signs out every device
 -  **Account security** — scrypt password hashing, signed JWT sessions, Google ID-token verification (audience / issuer / verified-email checks), no username enumeration on login
 -  **CI/CD** — GitHub Actions runs tests + build, redeploys Render and Netlify, and waits until the live backend reports the pushed commit
 -  **Stateless backend** — horizontally scalable, all state in Postgres + Redis
 -  **Containerized** — `docker compose up` for zero-friction local development
--  **Offline test suite** — 47 pytest-asyncio tests with SQLite + fakeredis, no external services needed
+-  **Offline test suite** — 54 pytest-asyncio tests with SQLite + fakeredis, no external services needed
 
 ### 1.1 Screenshots
 
@@ -385,6 +386,10 @@ sequenceDiagram
 | `GET`  | `/{short_id}` | 302 Redirect to original (404 if missing, 403 if paused by its owner, 410 if expired) |
 | `POST` | `/api/auth/register` | *Optional accounts.* Create a username + password account → JWT |
 | `POST` | `/api/auth/login` | Sign in with username + password → JWT |
+| `POST` | `/api/auth/email` | Start confirming an email address for the signed-in account (sends a link; only stored once confirmed) |
+| `POST` | `/api/auth/verify-email` | Confirm an address with the emailed token |
+| `POST` | `/api/auth/forgot-password` | Email a reset link. Always answers `202`, so it can't be used to find registered addresses |
+| `POST` | `/api/auth/reset-password` | Set a new password with the emailed token (single-use, 1 hour). Signs out all sessions |
 | `POST` | `/api/auth/google` | Sign in with a Google ID token → JWT (enabled when `GOOGLE_CLIENT_ID` is set) |
 | `GET`  | `/api/auth/config` | Public sign-in config (Google client ID, or `null`), used by the frontend to show the Google button |
 | `GET`  | `/api/auth/me` | Current user (requires `Authorization: Bearer <jwt>`) |
@@ -630,7 +635,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-47 tests cover shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, click-count analytics, and the accounts feature: register / login, Google sign-in (mocked), ownership isolation, anonymous shortening staying unchanged, pause → `403` even when the link was cached, and resume → `302`. Hardening is covered too: JWT-secret rules, spoofed `X-Forwarded-For`, per-account login throttling, owner-only analytics, link deletion, session revocation, blocked destinations, the pause/cache race, friendly error pages and click retention. The same suite runs on every push in GitHub Actions (Python 3.11).
+54 tests cover shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, click-count analytics, and the accounts feature: register / login, Google sign-in (mocked), ownership isolation, anonymous shortening staying unchanged, pause → `403` even when the link was cached, resume → `302`, and the email flows (confirm address, forgot / reset password, single-use links, no account enumeration, per-address mail limits). Hardening is covered too: JWT-secret rules, spoofed `X-Forwarded-For`, per-account login throttling, owner-only analytics, link deletion, session revocation, blocked destinations, the pause/cache race, friendly error pages and click retention. The same suite runs on every push in GitHub Actions (Python 3.11).
 
 ---
 
@@ -705,6 +710,9 @@ Backend (`backend/.env.example`):
 | `JWT_SECRET` | **Required outside development**, at least 32 characters (the app refuses to boot otherwise, whatever `APP_ENV` says about the default). e.g. `openssl rand -hex 32` |
 | `TRUSTED_PROXY_COUNT` | Reverse proxies in front of the app (default `1`). The client IP is the Nth entry from the right of `X-Forwarded-For`. **On Render use `3`** (its requests arrive as `client, Cloudflare edge, Render proxy`). Use `0` to ignore the header |
 | `BLOCKED_DOMAINS` | Comma-separated domains that cannot be shortened (subdomains included). Loopback / private IPs, `localhost` and links back to the service itself are always refused |
+| `BREVO_API_KEY` | Brevo (free tier, 300 emails/day) API key. Empty = email features are off and hidden |
+| `EMAIL_FROM` / `EMAIL_FROM_NAME` | Sender address (must be verified in Brevo) and display name |
+| `FRONTEND_URL` | Public frontend origin used for the links inside emails (e.g. `https://your-site.netlify.app`) |
 | `SAFE_BROWSING_API_KEY` | Optional Google Safe Browsing key. When set, destinations flagged as malware / phishing are refused at creation (fails open if the API is down) |
 | `REPORT_BLOCK_THRESHOLD` | Distinct reporters needed to block a link automatically (default `5`) |
 | `CLICK_RETENTION_DAYS` | Click events older than this are deleted daily (default `90`, `0` keeps everything) |
@@ -781,6 +789,8 @@ Deploying SnapIT for **$0/month**:
 
 9. **Google sign-in (optional):** In [Google Cloud Console](https://console.cloud.google.com) → *Google Auth Platform*: configure Branding (app name + support email) and publish the app → *Clients* → **Create client** → type *Web application* → add your Netlify URL (and `http://localhost:3000` for local dev) under **Authorized JavaScript origins** → copy the **Client ID** into Render as `GOOGLE_CLIENT_ID`. The frontend picks it up from `/api/auth/config`, so no Netlify variable is needed. Without it, the Google button is simply hidden and username + password sign-in still works.
 
+10. **Email for password reset (optional):** create a free [Brevo](https://www.brevo.com) account → *Senders, Domains & Dedicated IPs* → add and verify one sender address (you click a link Brevo emails you; no domain needed) → *SMTP & API* → create an **API key** → on Render set `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and `FRONTEND_URL` (your Netlify URL), then use *Manual Deploy → Deploy latest commit*. Render only loads new variables on a deploy, not on *Restart*. Without a custom domain, some mail providers may file the messages under spam.
+
 ---
 
 ## 11. Observability
@@ -834,7 +844,7 @@ For an architectural deep-dive, see [Release v1.3.0](https://github.com/simply-m
 The service is production-deployed, but a few items would tighten it further before scaling beyond current traffic:
 
 - **Migrations:** `init_db()` runs on startup for zero-friction dev and current production needs; it also applies the small idempotent `ADD COLUMN IF NOT EXISTS` changes the accounts feature needs. Swap for explicit Alembic migrations once schema changes become frequent.
-- **Accounts — known limits:** sessions are JWTs kept in the browser's `localStorage` (30 days). "Sign out on all devices" revokes them server-side, but there is no password reset or email verification (both need an email provider),. Links created anonymously on a browser can be claimed after signing in, but only from the same browser profile that created them (the proof is stored in its `localStorage`).
+- **Accounts — known limits:** sessions are JWTs kept in the browser's `localStorage` (30 days). "Sign out on all devices" revokes them server-side, but password reset and email verification work through Brevo when it is configured (without it those features are simply hidden). Links created anonymously on a browser can be claimed after signing in, but only from the same browser profile that created them (the proof is stored in its `localStorage`).
 - **Secrets:** rotating `JWT_SECRET` signs everyone out. Keep Render's *Auto-Deploy* off so only the CI workflow deploys tested commits.
 - **High Availability:** the backend is stateless (state lives in Postgres + Redis), so it scales horizontally without code changes. To go from single-instance to multi-instance, run Uvicorn with multiple workers behind a reverse proxy. Redis consumer groups automatically load-balance the click-event stream across all consumers.
 - **Consumer isolation:** the Redis Streams consumer currently runs in-process with FastAPI. Splitting it into a dedicated worker service would let the redirect dyno and analytics worker scale independently — same `XREADGROUP` flow, just a separate process.

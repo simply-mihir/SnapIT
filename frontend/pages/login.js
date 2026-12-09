@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/router";
 import Layout from "../components/Layout";
 import { useAuth } from "../context/AuthContext";
@@ -14,6 +15,8 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [googleClientId, setGoogleClientId] = useState(null);
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [email, setEmail] = useState("");
 
   // Already signed in → straight to history.
   useEffect(() => {
@@ -22,7 +25,10 @@ export default function LoginPage() {
 
   useEffect(() => {
     api("/api/auth/config")
-      .then((c) => setGoogleClientId(c.google_client_id))
+      .then((c) => {
+        setGoogleClientId(c.google_client_id);
+        setEmailEnabled(!!c.email_enabled);
+      })
       .catch(() => {});
   }, []);
 
@@ -33,9 +39,13 @@ export default function LoginPage() {
     try {
       const res = await api(`/api/auth/${mode === "login" ? "login" : "register"}`, {
         method: "POST",
-        body: { username, password },
+        body: mode === "login" ? { username, password } : { username, password, email: email.trim() || undefined },
       });
       signIn(res);
+      // Registration with an email: confirmation arrives by mail; keep the note for the next page.
+      if (mode === "register" && email.trim()) {
+        try { window.sessionStorage.setItem("snapit_notice", `We sent a confirmation link to ${email.trim()}.`); } catch {}
+      }
       router.push("/history");
     } catch (err) {
       setError(err.message);
@@ -136,6 +146,19 @@ export default function LoginPage() {
               />
             </Field>
 
+            {!isLogin && emailEnabled && (
+              <Field label="Email" hint="Optional. Lets you reset your password.">
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className={inputCls}
+                />
+              </Field>
+            )}
+
             <button type="submit" disabled={loading || !username || !password} className={primaryBtnCls}>
               <span className={"relative z-10 inline-flex items-center justify-center gap-2 " + (loading ? "opacity-0" : "")}>
                 {isLogin ? "Sign in" : "Create account"}
@@ -147,6 +170,14 @@ export default function LoginPage() {
               )}
             </button>
           </form>
+
+          {isLogin && emailEnabled && (
+            <p className="mt-4 text-center text-xs">
+              <Link href="/forgot" className="text-ink-700/60 dark:text-cream-100/50 underline underline-offset-4 hover:text-ink-900 dark:hover:text-cream-50">
+                Forgot your password?
+              </Link>
+            </p>
+          )}
 
           {googleClientId && (
             <>

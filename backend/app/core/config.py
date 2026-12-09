@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     # malware / phishing are refused at creation time. Fails open on API errors.
     SAFE_BROWSING_API_KEY: str = Field(default="")
 
+    # Transactional email via Brevo (password reset, email verification).
+    # Leave BREVO_API_KEY empty to disable these features.
+    BREVO_API_KEY: str = Field(default="")
+    EMAIL_FROM: str = Field(default="")  # must be a sender verified in Brevo
+    EMAIL_FROM_NAME: str = Field(default="SnapIT")
+    # Public frontend origin, used to build the links inside emails.
+    FRONTEND_URL: str = Field(default="http://localhost:3000")
+
     # Distinct reporters needed before a link is blocked automatically.
     REPORT_BLOCK_THRESHOLD: int = Field(default=5)
     REPORT_RATE_LIMIT_MAX_REQUESTS: int = Field(default=5)
@@ -99,6 +107,10 @@ class Settings(BaseSettings):
         elif not dev and len(self.JWT_SECRET) < 32:
             raise ValueError("JWT_SECRET must be at least 32 characters.")
         return self
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.BREVO_API_KEY and self.EMAIL_FROM)
 
     @property
     def blocked_domains_list(self) -> List[str]:

@@ -43,6 +43,17 @@ export default function HistoryPage() {
     if (token) load();
   }, [token, load]);
 
+  const [notice, setNotice] = useState(null);
+  useEffect(() => {
+    try {
+      const n = window.sessionStorage.getItem("snapit_notice");
+      if (n) {
+        setNotice(n);
+        window.sessionStorage.removeItem("snapit_notice");
+      }
+    } catch {}
+  }, []);
+
   async function loadMore() {
     setLoadingMore(true);
     try {
@@ -112,6 +123,12 @@ export default function HistoryPage() {
           opening it is turned away, resume it whenever you like.
         </p>
       </header>
+
+      {notice && (
+        <p role="status" className="mb-5 rounded-2xl border border-accent/30 bg-accent/10 px-4 py-3 text-center text-sm text-ink-900 dark:text-cream-50">
+          {notice}
+        </p>
+      )}
 
       {error && (
         <div className="mb-5">

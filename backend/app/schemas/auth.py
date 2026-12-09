@@ -8,9 +8,28 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
 
 
+_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
+
+
+def _clean_email(v: Optional[str]) -> Optional[str]:
+    if v is None or not v.strip():
+        return None
+    v = v.strip().lower()
+    if len(v) > 320 or not _EMAIL_RE.match(v):
+        raise ValueError("Enter a valid email address.")
+    return v
+
+
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=32)
     password: str = Field(..., min_length=8, max_length=128)
+    # Optional. Only becomes the account's email after the owner confirms it.
+    email: Optional[str] = Field(default=None, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        return _clean_email(v)
 
     @field_validator("username")
     @classmethod
@@ -21,6 +40,27 @@ class RegisterRequest(BaseModel):
                 "Username must be 3-32 chars: letters, digits, '.', '_' or '-'."
             )
         return v
+
+
+class EmailRequest(BaseModel):
+    email: str = Field(..., max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        cleaned = _clean_email(v)
+        if cleaned is None:
+            raise ValueError("Enter a valid email address.")
+        return cleaned
+
+
+class TokenRequest(BaseModel):
+    token: str = Field(..., min_length=10, max_length=2000)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=10, max_length=2000)
+    password: str = Field(..., min_length=8, max_length=128)
 
 
 class LoginRequest(BaseModel):

@@ -48,6 +48,14 @@ export function AuthProvider({ children }) {
     setUser(authResponse.user);
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const stored = getStoredToken();
+    if (!stored) return;
+    try {
+      setUser(await api("/api/auth/me", { token: stored }));
+    } catch {}
+  }, []);
+
   const signOut = useCallback(() => {
     storeToken(null);
     setToken(null);
@@ -55,7 +63,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ token, user, ready, signIn, signOut }}>
+    <AuthContext.Provider value={{ token, user, ready, signIn, signOut, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

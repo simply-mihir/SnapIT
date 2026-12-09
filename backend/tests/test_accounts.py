@@ -125,7 +125,7 @@ async def test_google_login_disabled_without_client_id(app_client):
     r = await app_client.post("/api/auth/google", json={"credential": "x" * 20})
     assert r.status_code == 401
     cfg = await app_client.get("/api/auth/config")
-    assert cfg.json() == {"google_client_id": None}
+    assert cfg.json() == {"google_client_id": None, "email_enabled": False}
 
 
 async def test_google_login_creates_and_reuses_account(app_client, monkeypatch):

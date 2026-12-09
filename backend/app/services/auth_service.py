@@ -12,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import AuthError, UserExistsError
-from app.core.security import hash_password, verify_password
+from app.core.security import (
+    create_email_token,
+    decode_email_token,
+    hash_password,
+    password_fingerprint,
+    verify_password,
+)
 from app.models.user import User
 
 _GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
@@ -58,6 +64,58 @@ class AuthService:
         stored = user.password_hash if user else None
         if not verify_password(password, stored) or user is None:
             raise AuthError("Invalid username or password.")
+        return user
+
+    # ----- Email: verification + password reset -----
+
+    def verification_token(self, user: User, email: str) -> str:
+        return create_email_token("verify", user.id, minutes=24 * 60, email=email)
+
+    async def verify_email(self, token: str) -> User:
+        data = decode_email_token(token, "verify")
+        email = (data or {}).get("email")
+        if not data or not email:
+            raise AuthError("This confirmation link is invalid or has expired.")
+        user = (await self.db.execute(select(User).where(User.id == int(data["sub"])))).scalar_one_or_none()
+        if user is None:
+            raise AuthError("This confirmation link is invalid or has expired.")
+        taken = (
+            await self.db.execute(
+                select(User).where(func.lower(User.email) == email.lower(), User.id != user.id)
+            )
+        ).scalar_one_or_none()
+        if taken is not None:
+            raise AuthError("That email address is already used by another account.")
+        user.email = email.lower()
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            raise AuthError("That email address is already used by another account.")
+        return user
+
+    async def find_by_email(self, email: str) -> Optional[User]:
+        return (
+            await self.db.execute(select(User).where(func.lower(User.email) == email.lower()))
+        ).scalar_one_or_none()
+
+    def reset_token(self, user: User) -> str:
+        return create_email_token(
+            "reset", user.id, minutes=60, pw=password_fingerprint(user.password_hash)
+        )
+
+    async def reset_password(self, token: str, new_password: str) -> User:
+        bad = AuthError("This reset link is invalid, already used, or has expired.")
+        data = decode_email_token(token, "reset")
+        if not data:
+            raise bad
+        user = (await self.db.execute(select(User).where(User.id == int(data["sub"])))).scalar_one_or_none()
+        # The fingerprint changes once the password does, so a link works once.
+        if user is None or data.get("pw") != password_fingerprint(user.password_hash):
+            raise bad
+        user.password_hash = hash_password(new_password)
+        user.token_version += 1  # sign out everywhere
+        await self.db.commit()
         return user
 
     # ----- Google -----

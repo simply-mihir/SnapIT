@@ -281,3 +281,121 @@ async def test_reports_block_link_after_threshold(app_client, monkeypatch):
 async def test_report_unknown_link_and_validation(app_client):
     assert (await app_client.post("/api/report", json={"short_id": "nope", "reason": "spam"})).status_code == 404
     assert (await app_client.post("/api/report", json={"short_id": "nope", "reason": "bogus"})).status_code == 422
+
+
+# ----- email verification + password reset -----
+
+@pytest.fixture
+def mailbox(monkeypatch):
+    """Turn email on and capture outgoing mail instead of calling Brevo."""
+    from app.core.config import settings
+    from app.services import email_service
+
+    sent = []
+    monkeypatch.setattr(settings, "BREVO_API_KEY", "k")
+    monkeypatch.setattr(settings, "EMAIL_FROM", "noreply@example.test")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://app.test")
+
+    class Resp:
+        status_code = 201
+        text = ""
+
+    class Client:
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): ...
+        async def post(self, url, json=None, headers=None):
+            sent.append({"to": json["to"][0]["email"], "subject": json["subject"], "text": json["textContent"], "key": headers["api-key"]})
+            return Resp()
+
+    monkeypatch.setattr(email_service.httpx, "AsyncClient", Client)
+    return sent
+
+
+def _token_from(mail):
+    import re
+    return re.search(r"token=([\w\-\.]+)", mail["text"]).group(1)
+
+
+async def test_email_disabled_by_default(app_client):
+    h = await _register(app_client, "noemail")
+    assert (await app_client.get("/api/auth/config")).json()["email_enabled"] is False
+    assert (await app_client.post("/api/auth/email", json={"email": "a@b.co"}, headers=h)).status_code == 503
+    r = await app_client.post("/api/auth/forgot-password", json={"email": "a@b.co"})
+    assert r.status_code == 202  # same answer; nothing is sent
+
+
+async def test_verify_email_then_reset_password_flow(app_client, mailbox):
+    h = await _register(app_client, "resetter", "old-password-1")
+    assert (await app_client.get("/api/auth/me", headers=h)).json()["email"] is None
+
+    # Add an email: nothing is stored until the link is clicked.
+    assert (await app_client.post("/api/auth/email", json={"email": "Me@Example.com"}, headers=h)).status_code == 202
+    assert mailbox[-1]["to"] == "me@example.com" and "/verify?token=" in mailbox[-1]["text"]
+    assert (await app_client.get("/api/auth/me", headers=h)).json()["email"] is None
+    v = await app_client.post("/api/auth/verify-email", json={"token": _token_from(mailbox[-1])})
+    assert v.status_code == 200 and v.json()["email"] == "me@example.com"
+
+    # Forgot password: mail goes out for a known address, with a single-use link.
+    assert (await app_client.post("/api/auth/forgot-password", json={"email": "me@example.com"})).status_code == 202
+    reset_mail = mailbox[-1]
+    assert reset_mail["subject"].startswith("Reset") and "/reset?token=" in reset_mail["text"]
+    token = _token_from(reset_mail)
+
+    ok = await app_client.post("/api/auth/reset-password", json={"token": token, "password": "brand-new-pass-2"})
+    assert ok.status_code == 200
+    # Old password dead, new one works, old session revoked, link can't be reused.
+    assert (await app_client.post("/api/auth/login", json={"username": "resetter", "password": "old-password-1"})).status_code == 401
+    assert (await app_client.post("/api/auth/login", json={"username": "resetter", "password": "brand-new-pass-2"})).status_code == 200
+    assert (await app_client.get("/api/auth/me", headers=h)).status_code == 401
+    again = await app_client.post("/api/auth/reset-password", json={"token": token, "password": "another-pass-3"})
+    assert again.status_code == 400
+
+
+async def test_forgot_password_does_not_reveal_accounts(app_client, mailbox):
+    known = await app_client.post("/api/auth/forgot-password", json={"email": "ghost@example.com"})
+    assert known.status_code == 202 and mailbox == []
+    h = await _register(app_client, "real")
+    await app_client.post("/api/auth/email", json={"email": "real@example.com"}, headers=h)
+    await app_client.post("/api/auth/verify-email", json={"token": _token_from(mailbox[-1])})
+    mailbox.clear()
+    hit = await app_client.post("/api/auth/forgot-password", json={"email": "real@example.com"})
+    assert hit.status_code == 202 and hit.json() == known.json() and len(mailbox) == 1
+
+
+async def test_email_tokens_cannot_be_used_as_sessions_or_swapped(app_client, mailbox):
+    from app.core.security import create_email_token
+
+    h = await _register(app_client, "tok")
+    uid = (await app_client.get("/api/auth/me", headers=h)).json()["id"]
+    forged = create_email_token("reset", uid, minutes=5, pw="x")
+    assert (await app_client.get("/api/auth/me", headers={"Authorization": f"Bearer {forged}"})).status_code == 401
+    # A verify token is not accepted as a reset token and vice versa.
+    verify_tok = create_email_token("verify", uid, minutes=5, email="x@y.co")
+    assert (await app_client.post("/api/auth/reset-password", json={"token": verify_tok, "password": "whatever-123"})).status_code == 400
+    assert (await app_client.post("/api/auth/verify-email", json={"token": forged})).status_code == 400
+    expired = create_email_token("reset", uid, minutes=-5, pw="x")
+    assert (await app_client.post("/api/auth/reset-password", json={"token": expired, "password": "whatever-123"})).status_code == 400
+
+
+async def test_cannot_claim_an_email_owned_by_another_account(app_client, mailbox):
+    a = await _register(app_client, "first")
+    await app_client.post("/api/auth/email", json={"email": "shared@example.com"}, headers=a)
+    await app_client.post("/api/auth/verify-email", json={"token": _token_from(mailbox[-1])})
+    b = await _register(app_client, "second")
+    r = await app_client.post("/api/auth/email", json={"email": "shared@example.com"}, headers=b)
+    assert r.status_code == 409
+
+
+async def test_register_with_email_sends_confirmation_but_stores_nothing(app_client, mailbox):
+    r = await app_client.post("/api/auth/register", json={"username": "withmail", "password": "long-enough-pw", "email": "new@example.com"})
+    assert r.status_code == 201 and r.json()["user"]["email"] is None
+    assert mailbox[-1]["to"] == "new@example.com"
+    bad = await app_client.post("/api/auth/register", json={"username": "badmail", "password": "long-enough-pw", "email": "not-an-email"})
+    assert bad.status_code == 422
+
+
+async def test_mail_rate_limited_per_address(app_client, mailbox):
+    h = await _register(app_client, "spammer")
+    codes = [(await app_client.post("/api/auth/email", json={"email": "victim@example.com"}, headers=h)).status_code for _ in range(5)]
+    assert codes[:3] == [202, 202, 202] and codes[3] == 429

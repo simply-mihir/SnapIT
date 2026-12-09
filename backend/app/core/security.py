@@ -56,6 +56,38 @@ def decode_access_token(token: str) -> Optional[tuple[int, int]]:
     """Returns (user id, token version), or None if invalid/expired."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
+        if "pur" in payload:  # single-purpose email tokens are never sessions
+            return None
         return int(payload["sub"]), int(payload.get("tv", 0))
     except Exception:
         return None
+
+
+# ---- Single-purpose tokens for emailed links (verify email, reset password) ----
+
+def create_email_token(purpose: str, user_id: int, minutes: int, **claims) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "pur": purpose,
+        "iat": now,
+        "exp": now + timedelta(minutes=minutes),
+        **claims,
+    }
+    return jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256")
+
+
+def decode_email_token(token: str, purpose: str) -> Optional[dict]:
+    """Payload if the token is valid, unexpired and made for `purpose`, else None."""
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
+    except Exception:
+        return None
+    if payload.get("pur") != purpose or "sub" not in payload:
+        return None
+    return payload
+
+
+def password_fingerprint(password_hash: Optional[str]) -> str:
+    """Changes whenever the password does, which makes a reset link single-use."""
+    return hashlib.sha256((password_hash or "none").encode()).hexdigest()[:16]
