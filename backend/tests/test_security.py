@@ -399,3 +399,38 @@ async def test_mail_rate_limited_per_address(app_client, mailbox):
     h = await _register(app_client, "spammer")
     codes = [(await app_client.post("/api/auth/email", json={"email": "victim@example.com"}, headers=h)).status_code for _ in range(5)]
     assert codes[:3] == [202, 202, 202] and codes[3] == 429
+
+
+# ----- Brevo keep-alive -----
+
+async def test_keepalive_pings_brevo_readonly(monkeypatch):
+    from app.core.config import settings
+    from app.services import email_keepalive
+
+    calls = []
+
+    class Resp:
+        def __init__(self, code): self.status_code = code
+
+    class Client:
+        code = 200
+        def __init__(self, *a, **k): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): ...
+        async def get(self, url, params=None, headers=None):
+            calls.append((url, params, headers["api-key"]))
+            return Resp(Client.code)
+
+    monkeypatch.setattr(email_keepalive.httpx, "AsyncClient", Client)
+
+    # Email not configured -> no network call at all.
+    monkeypatch.setattr(settings, "BREVO_API_KEY", "")
+    assert await email_keepalive.ping_brevo() is False and calls == []
+
+    monkeypatch.setattr(settings, "BREVO_API_KEY", "k-123")
+    monkeypatch.setattr(settings, "EMAIL_FROM", "noreply@example.test")
+    assert await email_keepalive.ping_brevo() is True
+    assert calls == [("https://api.brevo.com/v3/smtp/blockedContacts", {"limit": 1}, "k-123")]
+
+    Client.code = 401  # revoked key: reported, never raised
+    assert await email_keepalive.ping_brevo() is False

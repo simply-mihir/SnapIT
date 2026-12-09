@@ -21,6 +21,7 @@ from app.services.cache import cache
 from app.observability import setup_observability
 from app.db.database import engine
 from app.services.event_consumer import consumer as event_consumer
+from app.services.email_keepalive import run_keepalive_loop
 from app.services.retention import run_retention_loop
 
 logging.basicConfig(
@@ -38,12 +39,14 @@ async def lifespan(app: FastAPI):
     await init_db()
     await event_consumer.start()
     retention_task = asyncio.create_task(run_retention_loop())
+    keepalive_task = asyncio.create_task(run_keepalive_loop())
     logger.info("Startup complete.")
     try:
         yield
     finally:
         logger.info("Shutting down...")
         retention_task.cancel()
+        keepalive_task.cancel()
         await event_consumer.stop()
         await cache.disconnect()
 

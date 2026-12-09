@@ -101,7 +101,7 @@ Accounts are an **optional add-on**: anyone can shorten a link with no sign-up, 
 -  **CI/CD** — GitHub Actions runs tests + build, redeploys Render and Netlify, and waits until the live backend reports the pushed commit
 -  **Stateless backend** — horizontally scalable, all state in Postgres + Redis
 -  **Containerized** — `docker compose up` for zero-friction local development
--  **Offline test suite** — 54 pytest-asyncio tests with SQLite + fakeredis, no external services needed
+-  **Offline test suite** — 55 pytest-asyncio tests with SQLite + fakeredis, no external services needed
 
 ### 1.1 Screenshots
 
@@ -635,7 +635,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-54 tests cover shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, click-count analytics, and the accounts feature: register / login, Google sign-in (mocked), ownership isolation, anonymous shortening staying unchanged, pause → `403` even when the link was cached, resume → `302`, and the email flows (confirm address, forgot / reset password, single-use links, no account enumeration, per-address mail limits). Hardening is covered too: JWT-secret rules, spoofed `X-Forwarded-For`, per-account login throttling, owner-only analytics, link deletion, session revocation, blocked destinations, the pause/cache race, friendly error pages and click retention. The same suite runs on every push in GitHub Actions (Python 3.11).
+55 tests cover shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, click-count analytics, and the accounts feature: register / login, Google sign-in (mocked), ownership isolation, anonymous shortening staying unchanged, pause → `403` even when the link was cached, resume → `302`, and the email flows (confirm address, forgot / reset password, single-use links, no account enumeration, per-address mail limits). Hardening is covered too: JWT-secret rules, spoofed `X-Forwarded-For`, per-account login throttling, owner-only analytics, link deletion, session revocation, blocked destinations, the pause/cache race, friendly error pages and click retention. The same suite runs on every push in GitHub Actions (Python 3.11).
 
 ---
 
@@ -789,7 +789,7 @@ Deploying SnapIT for **$0/month**:
 
 9. **Google sign-in (optional):** In [Google Cloud Console](https://console.cloud.google.com) → *Google Auth Platform*: configure Branding (app name + support email) and publish the app → *Clients* → **Create client** → type *Web application* → add your Netlify URL (and `http://localhost:3000` for local dev) under **Authorized JavaScript origins** → copy the **Client ID** into Render as `GOOGLE_CLIENT_ID`. The frontend picks it up from `/api/auth/config`, so no Netlify variable is needed. Without it, the Google button is simply hidden and username + password sign-in still works.
 
-10. **Email for password reset (optional):** create a free [Brevo](https://www.brevo.com) account → *Senders, Domains & Dedicated IPs* → add and verify one sender address (you click a link Brevo emails you; no domain needed) → *SMTP & API* → create an **API key** → on Render set `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and `FRONTEND_URL` (your Netlify URL), then use *Manual Deploy → Deploy latest commit*. Render only loads new variables on a deploy, not on *Restart*. Without a custom domain, some mail providers may file the messages under spam.
+10. **Email for password reset (optional):** create a free [Brevo](https://www.brevo.com) account → *Senders, Domains & Dedicated IPs* → add and verify one sender address (you click a link Brevo emails you; no domain needed) → *SMTP & API* → create an **API key** → on Render set `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and `FRONTEND_URL` (your Netlify URL), then use *Manual Deploy → Deploy latest commit*. Render only loads new variables on a deploy, not on *Restart*. Without a custom domain, some mail providers may file the messages under spam. **Brevo disables API keys after 90 days without a request**, and reset mail can be rare, so the backend makes one read-only Brevo call at startup and daily while running (`services/email_keepalive.py`), and a weekly GitHub Actions job (`keepalive.yml`, needs the `BACKEND_URL` repository variable) wakes the sleeping free-tier service so that call always happens. Create the key with *No expiration*.
 
 ---
 

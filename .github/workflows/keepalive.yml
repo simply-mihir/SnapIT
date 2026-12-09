@@ -1,0 +1,31 @@
+name: Keep backend awake
+
+# Render's free tier sleeps when idle. The backend pings Brevo whenever it
+# starts and once a day while awake, which stops Brevo disabling the API key
+# after 90 idle days. This weekly request wakes the service so that ping
+# always happens, even if no visitor shows up for months.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the backend
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+        run: |
+          set -u
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "$BACKEND_URL/health/ready" || true)
+            echo "attempt $i: HTTP $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          echo "Backend did not become ready" >&2
+          exit 1
