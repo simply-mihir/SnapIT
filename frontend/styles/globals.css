@@ -41,6 +41,14 @@ body {
   @apply bg-ink-900 text-cream-100;
 }
 
+/* Google's sign-in button page declares a light colour scheme. If the iframe
+   element is not marked light as well, the browser paints an opaque white
+   rectangle behind the button (visible in dark mode). Keep it light in both
+   themes so the iframe stays transparent and the pill sits on our card. */
+iframe[src*="accounts.google.com"] {
+  color-scheme: light;
+}
+
 /* Soft ambient halos that sit behind the card — gives depth without ornament */
 .halo {
   position: fixed;

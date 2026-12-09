@@ -234,6 +234,11 @@ function GoogleButton({ clientId, onCredential }) {
       });
     }
 
+    // The button is drawn by Google inside an iframe, so it can't follow our
+    // CSS. Redraw it whenever the theme toggles so it always matches the page.
+    const observer = new MutationObserver(render);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
     if (window.google?.accounts?.id) {
       render();
     } else {
@@ -249,6 +254,7 @@ function GoogleButton({ clientId, onCredential }) {
     }
     return () => {
       cancelled = true;
+      observer.disconnect();
     };
   }, [clientId]);
 
