@@ -11,7 +11,7 @@
       <img src="https://github.com/simply-mihir/SnapIT/actions/workflows/deploy.yml/badge.svg" alt="CI & Deploy">
     </a>
     <a href="https://github.com/simply-mihir/SnapIT/releases">
-      <img src="https://img.shields.io/badge/Latest_Release-v1.3.0-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release">
+      <img src="https://img.shields.io/badge/Latest_Release-v1.4.0-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Latest Release">
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License">
@@ -30,8 +30,9 @@
     <img src="https://img.shields.io/badge/Tailwind-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind">
   </p>
 
-  <img src="docs/screenshot1.png" alt="SnapIT screenshot" width="800" />
-  <img src="docs/screenshot2.png" alt="SnapIT screenshot" width="800" />
+  <img src="docs/demo.gif" alt="SnapIT demo: shorten a link, sign in, view history, pause and resume a link" width="860" />
+  <br />
+  <sub><b>Demo:</b> shorten anonymously → optionally sign in → find your links later → pause &amp; resume them. (Recorded on a local dev instance.)</sub>
 </div>
 
 ---
@@ -42,18 +43,22 @@
 2.  **Redis Streams** for non-blocking, at-least-once click analytics with crash recovery
 3.  **OpenTelemetry → Grafana Cloud** for production-grade observability with traces and metrics
 
-The service runs entirely on free-tier infrastructure (Render + Supabase + Upstash + Netlify + Grafana Cloud + cron-job.org), serves ~20 DAU, and surfaces a live Grafana dashboard with latency percentiles, error rate, cache hit ratio, CPU, memory, and Python GC activity.
+The service runs entirely on free-tier infrastructure (Render + Supabase + Upstash + Netlify + Grafana Cloud + cron-job.org, deployed through GitHub Actions), serves ~20 DAU, and surfaces a live Grafana dashboard with latency percentiles, error rate, cache hit ratio, CPU, memory, and Python GC activity.
+
+Accounts are an **optional add-on**: anyone can shorten a link with no sign-up, but people who want to find their links again can sign in with Google or a username + password, see a history of everything they created, and **pause / resume** any link.
 
 ---
 
 ## Table of Contents
 
 1. [Key Features](#1-key-features)
+   - 1.1 [Screenshots](#11-screenshots)
 2. [System Architecture](#2-system-architecture)
 3. [Flow Diagrams](#3-flow-diagrams)
    - 3.1 [Redirect Hot Path](#31-redirect-hot-path)
    - 3.2 [Event-Driven Analytics Pipeline](#32-event-driven-analytics-pipeline)
    - 3.3 [Shorten Logic Flowchart](#33-shorten-logic-flowchart)
+   - 3.4 [Accounts, History & Pause/Resume](#34-accounts-history--pauseresume)
 4. [API Reference](#4-api-reference)
 5. [Database Schema](#5-database-schema)
 6. [Quick Start — Local Development](#6-quick-start--local-development)
@@ -75,9 +80,12 @@ The service runs entirely on free-tier infrastructure (Render + Supabase + Upsta
 -  **Sub-50ms redirects** — Redis cache-aside with negative caching for unknown short IDs
 -  **Custom aliases** — race-safe uniqueness enforced by Postgres unique index, with reserved-keyword filtering
 -  **Flexible expiration** — TTL specified in minutes, hours, or days; expired links return `410 Gone`
--  **Per-IP rate limiting** — Redis fixed-window counters with `Retry-After` headers
+-  **Per-IP rate limiting** — Redis fixed-window counters with `Retry-After` headers (a stricter limit also guards register / login attempts)
 -  **URL validation** — `http`/`https` only, malformed URLs rejected at the schema layer
 -  **QR code generation** — every short URL renders an inline QR, downloadable as PNG
+-  **Optional accounts** — sign in with Google or username + password; anonymous shortening is unchanged and never requires a sign-up
+-  **Link history** — every link created while signed in, with status (Active / Paused / Expired), click count and expiry, so a lost short link can always be found again
+-  **Pause / resume** — owners can disable a link instantly (visitors get `403`, even if it was cached) and re-enable it later
 -  **Light & dark theme** — custom Tailwind palette with serif headings and glassmorphic UI
 
 ### Engineering depth
@@ -85,10 +93,30 @@ The service runs entirely on free-tier infrastructure (Render + Supabase + Upsta
 -  **Distributed tracing** — OpenTelemetry instrumentation across FastAPI → SQLAlchemy → asyncpg → Redis
 -  **Production metrics** — Grafana Cloud dashboard with P50/P95/P99 latency, error rate, CPU, memory, GC activity
 -  **Dashboard-as-code** — Grafana JSON committed to repo at [`docs/grafana/service-health.json`](docs/grafana/service-health.json)
--  **Postgres Row-Level Security** — locks down Supabase's auto-generated public REST API
+-  **Postgres Row-Level Security** — locks down Supabase's auto-generated public REST API (the `users` table is protected automatically at startup)
+-  **Account security** — scrypt password hashing, signed JWT sessions, Google ID-token verification (audience / issuer / verified-email checks), no username enumeration on login
+-  **CI/CD** — GitHub Actions runs tests + build, redeploys Render and Netlify, and waits until the live backend reports the pushed commit
 -  **Stateless backend** — horizontally scalable, all state in Postgres + Redis
 -  **Containerized** — `docker compose up` for zero-friction local development
--  **Offline test suite** — pytest-asyncio with SQLite + fakeredis, no external services needed
+-  **Offline test suite** — 23 pytest-asyncio tests with SQLite + fakeredis, no external services needed
+
+### 1.1 Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/home-dark.png" alt="Home page (dark, signed in)" /><br /><sub><b>Home</b> — dark theme, signed in</sub></td>
+    <td align="center"><img src="docs/screenshots/home-light.png" alt="Home page (light, anonymous)" /><br /><sub><b>Home</b> — light theme, anonymous</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/login-dark.png" alt="Sign in page" /><br /><sub><b>Sign in</b> — username &amp; password or Google (optional)</sub></td>
+    <td align="center"><img src="docs/screenshots/history-dark.png" alt="Link history (dark)" /><br /><sub><b>Link history</b> — status, clicks, pause / resume</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/screenshots/history-light.png" alt="Link history (light)" width="60%" /><br /><sub><b>Link history</b> — light theme (a paused link is dimmed with a Resume button)</sub></td>
+  </tr>
+</table>
+
+> Screenshots were captured against a local dev instance, which is why short links show `localhost`.
 
 ---
 
@@ -106,7 +134,7 @@ graph TB
     end
 
     subgraph Data[" Data Layer"]
-        Postgres[("Supabase Postgres<br/>urls · click_events<br/>RLS enabled")]
+        Postgres[("Supabase Postgres<br/>urls · users · click_events<br/>RLS enabled")]
         Redis[("Upstash Redis<br/>cache · streams · rate-limiter")]
     end
 
@@ -115,7 +143,15 @@ graph TB
     end
 
     subgraph Automation[" Keep-alive"]
-        Cron["cron-job.org<br/>every 10 min"]
+        Cron["cron-job.org<br/>health ping + Supabase keep-alive"]
+    end
+
+    subgraph CI[" CI/CD"]
+        GH["GitHub Actions<br/>test · build · deploy"]
+    end
+
+    subgraph Ext[" External (optional)"]
+        Google["Google Identity<br/>sign-in"]
     end
 
     Browser -- "HTTPS" --> Netlify
@@ -131,17 +167,26 @@ graph TB
     Render -. "OTLP traces + metrics" .-> Grafana
 
     Cron -- "GET /health/ready" --> Render
+    Cron -- "REST ping every 12h<br/>(prevents auto-pause)" --> Postgres
+
+    GH -- "deploy hook" --> Render
+    GH -- "build hook" --> Netlify
+
+    Browser -. "ID token" .-> Google
+    Render -. "verify ID token" .-> Google
 
     classDef client fill:#dbeafe,stroke:#3b82f6,stroke-width:2px,color:#0a0a0a
     classDef edge fill:#fef3c7,stroke:#f59e0b,stroke-width:2px,color:#0a0a0a
     classDef data fill:#dcfce7,stroke:#22c55e,stroke-width:2px,color:#0a0a0a
     classDef obs fill:#fce7f3,stroke:#ec4899,stroke-width:2px,color:#0a0a0a
     classDef auto fill:#e0e7ff,stroke:#6366f1,stroke-width:2px,color:#0a0a0a
+    classDef ext fill:#f3f4f6,stroke:#6b7280,stroke-width:2px,color:#0a0a0a
     class Browser client
     class Netlify,Render edge
     class Postgres,Redis data
     class Grafana obs
-    class Cron auto
+    class Cron,GH auto
+    class Google ext
 ```
 
 Each layer has a single, well-defined responsibility. The backend is stateless — all session and analytics state lives in Postgres + Redis — so it scales horizontally without code changes.
@@ -176,6 +221,8 @@ sequenceDiagram
         alt URL not found
             API->>Cache: SET negative cache (30s TTL)
             API-->>User: 404 Not Found
+        else URL paused by owner
+            API-->>User: 403 Forbidden (never cached)
         else URL expired
             API-->>User: 410 Gone
         else URL valid
@@ -193,6 +240,7 @@ sequenceDiagram
 - Cache write happens before the response is sent on miss, so the second request is always a hit.
 - Negative caching (`__NOT_FOUND__` sentinel with 30s TTL) prevents repeated DB hits for bogus IDs.
 - Analytics writes are deferred to a background task — they never block the response.
+- Pausing a link deletes its Redis entry and paused links are never cached, so the `403` takes effect immediately without adding any cost to the hot path.
 
 ### 3.2 Event-Driven Analytics Pipeline
 
@@ -276,26 +324,75 @@ flowchart TD
     class RateLimit,ValidateURL,HasAlias,ValidateAlias,CheckAlias,Retry decisionNode
 ```
 
+### 3.4 Accounts, History & Pause/Resume
+
+Accounts are optional: `POST /api/shorten` works with or without a token. When a valid bearer token is sent, the link is attached to that user (`urls.user_id`); anonymous links stay ownerless.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Browser
+    participant API as FastAPI
+    participant G as Google (optional)
+    participant DB as PostgreSQL
+    participant C as Redis Cache
+
+    alt Username + password
+        U->>API: POST /api/auth/register or /login
+        API->>DB: INSERT or SELECT users (scrypt hash)
+    else Google
+        U->>G: Sign in with Google (Identity Services)
+        G-->>U: ID token
+        U->>API: POST /api/auth/google
+        API->>G: Verify token (audience, issuer, verified email)
+        API->>DB: Find or create user
+    end
+    API-->>U: JWT (30 days)
+
+    U->>API: POST /api/shorten + Bearer JWT
+    API->>DB: INSERT urls with user_id
+    U->>API: GET /api/me/links
+    API->>DB: SELECT urls WHERE user_id
+    DB-->>U: History (status, clicks, expiry)
+
+    U->>API: PATCH /api/links/id  is_active=false
+    API->>DB: UPDATE urls SET is_active = false
+    API->>C: DEL url:id
+    Note over U,C: Next visit: cache miss, DB says paused, 403 returned and nothing is cached
+```
+
+**Design decisions** (full rationale in [`docs/design/accounts-and-history.md`](docs/design/accounts-and-history.md)):
+
+| Topic | Decision |
+| :--- | :--- |
+| Sessions | Signed JWT (HS256, 30 days) sent as `Authorization: Bearer`. Frontend and API are on different origins, which avoids cross-site cookie issues |
+| Passwords | stdlib `scrypt` with a per-user salt; no native dependencies on the free tier |
+| Google sign-in | Identity Services button → ID token → backend verifies audience, issuer and verified email. No client secret, no redirect flow |
+| Pausing | `urls.is_active` flag; redirect returns `403` (distinct from `410` expired). Only the owner can toggle it; other users get `404` |
+| Cache safety | Pause / resume deletes the Redis entry and `resolve()` never caches a paused link |
+| Schema changes | Idempotent `ADD COLUMN IF NOT EXISTS` at startup, so existing databases upgrade themselves |
+
 ---
 
 ## 4. API Reference
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/shorten` | Create a short URL (optionally with custom alias + expiration) |
+| `POST` | `/api/shorten` | Create a short URL (optionally with custom alias + expiration). Anonymous; attaches to your history if a bearer token is sent |
 | `GET`  | `/api/analytics/{short_id}` | Retrieve enriched analytics — clicks, device/browser/OS breakdown, recent events |
 | `GET`  | `/{short_id}` | 302 Redirect to original (404 if missing, 403 if paused by its owner, 410 if expired) |
 | `POST` | `/api/auth/register` | *Optional accounts.* Create a username + password account → JWT |
-| `POST` | `/api/auth/login` | Sign in with username (or email) + password → JWT |
+| `POST` | `/api/auth/login` | Sign in with username + password → JWT |
 | `POST` | `/api/auth/google` | Sign in with a Google ID token → JWT (enabled when `GOOGLE_CLIENT_ID` is set) |
+| `GET`  | `/api/auth/config` | Public sign-in config (Google client ID, or `null`), used by the frontend to show the Google button |
 | `GET`  | `/api/auth/me` | Current user (requires `Authorization: Bearer <jwt>`) |
 | `GET`  | `/api/me/links` | The signed-in user's link history, newest first |
 | `PATCH`| `/api/links/{short_id}` | Owner only. Body `{"is_active": false}` pauses a link, `true` resumes it |
-
-> `POST /api/shorten` stays fully anonymous. If a valid bearer token is sent, the link is also attached to that user's history.
-| `GET`  | `/health/live` | Liveness probe — process is alive |
+| `GET`  | `/health/live` | Liveness probe — process is alive; also reports the deployed `commit` |
 | `GET`  | `/health/ready` | Readiness probe — verifies Postgres + Redis reachable |
 | `GET`  | `/docs` | OpenAPI Swagger UI (auto-generated) |
+
+> `POST /api/shorten` stays fully anonymous. Sign-in is only needed for history and pause/resume.
 
 <details>
 <summary><b> POST <code>/api/shorten</code> — request & response</b></summary>
@@ -373,6 +470,62 @@ flowchart TD
 
 </details>
 
+<details>
+<summary><b> POST <code>/api/auth/register</code> · <code>/api/auth/login</code> — accounts</b></summary>
+
+**Request:**
+```json
+{ "username": "alice", "password": "at-least-8-chars" }
+```
+
+Usernames are 3-32 chars (`a-z 0-9 . _ -`, case-insensitive). Google-only accounts have no password and sign in with the Google button.
+
+**Response (`201` register / `200` login):**
+```json
+{
+  "access_token": "<jwt>",
+  "token_type": "bearer",
+  "user": { "id": 1, "username": "alice", "email": null, "display_name": "alice" }
+}
+```
+
+Send the token on later calls as `Authorization: Bearer <jwt>`.
+
+**Error codes:** `401` invalid credentials (same message for unknown user and wrong password) · `409` username taken · `422` validation · `429` too many attempts
+
+</details>
+
+<details>
+<summary><b> GET <code>/api/me/links</code> and PATCH <code>/api/links/{short_id}</code> — history & pause/resume</b></summary>
+
+**`GET /api/me/links?limit=100&offset=0`** (requires bearer token)
+
+```json
+{
+  "total": 2,
+  "items": [
+    {
+      "short_id": "my-link",
+      "short_url": "https://snapit-api.onrender.com/my-link",
+      "original_url": "https://example.com/very/long/path",
+      "custom_alias": "my-link",
+      "created_at": "2026-05-20T10:15:00Z",
+      "expires_at": null,
+      "click_count": 142,
+      "last_accessed_at": "2026-05-22T14:38:21Z",
+      "is_active": true,
+      "is_expired": false
+    }
+  ]
+}
+```
+
+**`PATCH /api/links/{short_id}`** with `{"is_active": false}` pauses the link and returns the updated item. Visitors then receive `403 This link has been disabled by its owner` until it is resumed with `{"is_active": true}`.
+
+**Error codes:** `401` not signed in · `404` link doesn't exist **or isn't yours** (ownership is never leaked)
+
+</details>
+
 ---
 
 ## 5. Database Schema
@@ -404,7 +557,7 @@ flowchart TD
 | `google_sub` | `varchar(64)` | Unique, nullable |
 | `created_at` | `timestamptz` | Default `now()` |
 
-RLS is enabled on `users` at startup so Supabase's public REST API can never expose password hashes.
+RLS is enabled on `users` at startup so Supabase's public REST API can never expose password hashes. `init_db()` also adds the new `urls` columns to existing databases with `ADD COLUMN IF NOT EXISTS`, so upgrading needs no manual migration.
 
 ### Table: `click_events` (fact)
 
@@ -447,6 +600,8 @@ docker compose up --build
 
 The backend auto-creates DB tables on first boot via `init_db()` for local-dev convenience.
 
+**Accounts locally:** username + password sign-in works out of the box (the dev `JWT_SECRET` default is allowed when `APP_ENV=development`). To try Google sign-in, set `GOOGLE_CLIENT_ID` on the backend and add `http://localhost:3000` under *Authorized JavaScript origins* in your Google OAuth client.
+
 ---
 
 ## 7. Running Tests
@@ -460,15 +615,14 @@ cd backend
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 
-# Install dependencies
+# Install dependencies (includes pytest + fakeredis)
 pip install -r requirements.txt
-pip install fakeredis pytest
 
 # Run
 pytest -q
 ```
 
-Covers shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, and click-count analytics.
+23 tests cover shorten/redirect, custom alias collisions, invalid URLs, reserved aliases, expiration handling, click-count analytics, and the accounts feature: register / login, Google sign-in (mocked), ownership isolation, anonymous shortening staying unchanged, pause → `403` even when the link was cached, and resume → `302`. The same suite runs on every push in GitHub Actions (Python 3.11).
 
 ---
 
@@ -476,41 +630,50 @@ Covers shorten/redirect, custom alias collisions, invalid URLs, reserved aliases
 
 ```text
 SnapIT/
+├── .github/workflows/deploy.yml          # CI/CD: test → build → deploy → verify live commit
 ├── backend/
 │   ├── app/
 │   │   ├── main.py                       # FastAPI app + lifespan (DB, cache, consumer)
 │   │   ├── observability.py              # OpenTelemetry setup
-│   │   ├── core/                         # config, utils, exceptions
-│   │   ├── db/database.py                # async SQLAlchemy engine + session
+│   │   ├── core/                         # config, utils, exceptions, security (scrypt + JWT)
+│   │   ├── db/database.py                # async SQLAlchemy engine + session + startup migration
 │   │   ├── models/
-│   │   │   ├── url.py                    # URL ORM model
+│   │   │   ├── url.py                    # URL ORM model (user_id, is_active)
+│   │   │   ├── user.py                   # User ORM model (optional accounts)
 │   │   │   └── click_event.py            # ClickEvent fact table model
-│   │   ├── schemas/url.py                # Pydantic request/response models
+│   │   ├── schemas/
+│   │   │   ├── url.py                    # Shorten / analytics request + response models
+│   │   │   └── auth.py                   # Auth + link-history models
 │   │   ├── services/
 │   │   │   ├── cache.py                  # Redis cache-aside helpers
 │   │   │   ├── rate_limiter.py           # Per-IP fixed-window limiter
-│   │   │   ├── url_service.py            # Core business logic
+│   │   │   ├── url_service.py            # Core business logic (+ history, pause/resume)
+│   │   │   ├── auth_service.py           # Register, login, Google token verification
 │   │   │   ├── event_producer.py         # Redis Streams producer (XADD)
 │   │   │   └── event_consumer.py         # Background consumer (XREADGROUP)
 │   │   └── routes/
-│   │       ├── shorten.py                # /api/shorten + /api/analytics
+│   │       ├── shorten.py                # /api/shorten, /api/analytics, /api/me/links, /api/links
+│   │       ├── auth.py                   # /api/auth/*
 │   │       ├── redirect.py               # / hot path
 │   │       ├── health.py                 # /health/live + /health/ready
-│   │       └── deps.py                   # FastAPI deps
-│   ├── tests/                            # pytest suite (SQLite + fakeredis)
+│   │       └── deps.py                   # FastAPI deps (service factory, current user)
+│   ├── tests/                            # pytest suite (SQLite + fakeredis): API + accounts
 │   └── Dockerfile
 ├── frontend/
-│   ├── pages/                            # _app.js, index.js
-│   ├── components/                       # ShortenerForm (with QR), ThemeToggle
+│   ├── pages/                            # index.js (home), login.js, history.js, _app.js
+│   ├── components/                       # Layout, ShortenerForm (with QR), ThemeToggle, ui
+│   ├── context/AuthContext.js            # Optional sign-in state (token in localStorage)
+│   ├── lib/api.js                        # fetch wrapper (JSON, bearer token, error details)
 │   ├── styles/globals.css                # Tailwind + custom palette
 │   └── Dockerfile
 ├── docs/
+│   ├── demo.gif                          # Demo recording shown at the top of this README
+│   ├── screenshots/                      # UI screenshots (home, login, history; dark + light)
 │   ├── grafana/service-health.json       # Dashboard-as-code
 │   ├── grafana-dashboard.png             # Dashboard screenshot
-│   ├── screenshot.png                    # UI screenshot
 │   └── design/
-│       └── id-generation.md              # Base62 vs Snowflake design note
-├── netlify.toml                          # Frontend build config
+│       ├── id-generation.md              # Base62 vs Snowflake design note
+│       └── accounts-and-history.md       # Accounts / history / pause-resume roadmap + decisions
 └── docker-compose.yml
 ```
 
@@ -530,6 +693,8 @@ Backend (`backend/.env.example`):
 | `CACHE_DEFAULT_TTL` | Default Redis TTL for cached URLs (seconds) |
 | `JWT_SECRET` | **Required outside development** (app refuses to boot with the default). Long random string, e.g. `openssl rand -hex 32` |
 | `GOOGLE_CLIENT_ID` | Optional. Google OAuth *Web* client ID; enables "Continue with Google". Add your Netlify URL under *Authorized JavaScript origins* |
+| `JWT_EXPIRE_DAYS` | Session lifetime in days (default `30`) |
+| `AUTH_RATE_LIMIT_MAX_REQUESTS` | Max register / login attempts per IP per rate-limit window (default `10`) |
 | `SHORT_ID_LENGTH` | Base62 length (default 7 → 62⁷ ≈ 3.5T keyspace) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Grafana Cloud OTLP gateway URL |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `Authorization=Basic <base64>` for OTLP auth |
@@ -557,16 +722,17 @@ Deploying SnapIT for **$0/month**:
 | Frontend (Next.js) | Netlify | static (CDN-served) | 100 GB bandwidth / month |
 | Observability | Grafana Cloud | fully hosted | 10K metrics<br/>50 GB traces<br/>14 days retention |
 | Keep-alive | cron-job.org | fully hosted | 14,400 executions / day |
+| CI/CD | GitHub Actions | hosted runners | free for public repos |
 
 ### Setup steps
 
-1. **Postgres (Supabase):** Create a project → Connect → use the **Transaction Pooler** URL (port 6543). Change prefix to `postgresql+asyncpg://`. Enable RLS via `ALTER TABLE urls ENABLE ROW LEVEL SECURITY;` in SQL Editor.
+1. **Postgres (Supabase):** Create a project → Connect → use the **Transaction Pooler** URL (port 6543). Change prefix to `postgresql+asyncpg://`. Enable RLS via `ALTER TABLE urls ENABLE ROW LEVEL SECURITY;` in SQL Editor (the app enables it on the `users` table by itself at startup).
 
 2. **Redis (Upstash):** Create a free Redis DB → enable eviction → copy the `rediss://` URL.
 
-3. **Backend (Render):** New Web Service → Root directory `backend/` → Health check path `/health/ready`. Set env vars (see § 9).
+3. **Backend (Render):** New Web Service → Root directory `backend/` → Health check path `/health/ready`. Set env vars (see § 9), including **`JWT_SECRET`** (required: the app refuses to start in production without it; generate one with `openssl rand -hex 32`).
 
-4. **Frontend (Netlify):** Import repo → Base directory `frontend/` → Build cmd `npm run build` → Publish `.next`. Add `NEXT_PUBLIC_API_URL`. The repo includes a [`netlify.toml`](netlify.toml) with this config baked in.
+4. **Frontend (Netlify):** Import repo → Base directory `frontend/` → Build cmd `npm run build` → Publish `.next`. Add `NEXT_PUBLIC_API_URL`.
 
 5. **Observability (Grafana Cloud):** Sign up → create OTLP token with `metrics:write`, `traces:write` scopes → set the five `OTEL_*` env vars on Render → import `docs/grafana/service-health.json` as a dashboard.
 
@@ -575,7 +741,7 @@ Deploying SnapIT for **$0/month**:
 7. **Supabase keep-alive (cron-job.org, no repo/Render dependency):** Create a second cron-job.org job, every 12 hours:
    - URL: `https://<project-ref>.supabase.co/rest/v1/urls?select=id&limit=1`
    - Method: `GET`
-   - Headers: `apikey: <anon public key>` and `Authorization: Bearer <anon public key>` (Supabase → Project Settings → API; the anon key is public by design)
+   - Headers: `apikey: <publishable or anon key>` (Supabase → Project Settings → API Keys; this key is public by design). Add `Authorization: Bearer <key>` only if you use the legacy JWT-style `anon` key, because new `sb_publishable_…` keys are not valid Bearer tokens. **Never** use the `secret` / `service_role` key
    - Expect status `200` (RLS returns `[]`, which still counts as a request to the project). Enable failure notifications.
 
 8. **CI/CD (GitHub Actions):** [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on every push to `main`: backend tests → frontend build → redeploy Render → redeploy Netlify → wait until the live backend reports the pushed commit (`/health/live` includes `commit`). Watch it on the repo's **Actions** tab or the **Deployments** panel on the repo home page. Pull requests only run tests + build. One-time setup:
@@ -596,6 +762,8 @@ Deploying SnapIT for **$0/month**:
      | :--- | :--- |
      | `BACKEND_URL` | `https://<your-backend>.onrender.com` (no trailing slash) |
      | `FRONTEND_URL` | `https://<your-site>.netlify.app` |
+
+9. **Google sign-in (optional):** In [Google Cloud Console](https://console.cloud.google.com) → *Google Auth Platform*: configure Branding (app name + support email) and publish the app → *Clients* → **Create client** → type *Web application* → add your Netlify URL (and `http://localhost:3000` for local dev) under **Authorized JavaScript origins** → copy the **Client ID** into Render as `GOOGLE_CLIENT_ID`. The frontend picks it up from `/api/auth/config`, so no Netlify variable is needed. Without it, the Google button is simply hidden and username + password sign-in still works.
 
 ---
 
@@ -649,7 +817,9 @@ For an architectural deep-dive, see [Release v1.3.0](https://github.com/simply-m
 
 The service is production-deployed, but a few items would tighten it further before scaling beyond current traffic:
 
-- **Migrations:** `init_db()` runs on startup for zero-friction dev and current production needs. Swap for explicit Alembic migrations once schema changes become frequent.
+- **Migrations:** `init_db()` runs on startup for zero-friction dev and current production needs; it also applies the small idempotent `ADD COLUMN IF NOT EXISTS` changes the accounts feature needs. Swap for explicit Alembic migrations once schema changes become frequent.
+- **Accounts — known limits:** sessions are JWTs kept in the browser's `localStorage` (30 days; no server-side revocation yet), and there is no password reset or email verification (both need an email provider). Deleting links and claiming previously anonymous links are also not implemented.
+- **Secrets:** rotating `JWT_SECRET` signs everyone out. Keep Render's *Auto-Deploy* off so only the CI workflow deploys tested commits.
 - **High Availability:** the backend is stateless (state lives in Postgres + Redis), so it scales horizontally without code changes. To go from single-instance to multi-instance, run Uvicorn with multiple workers behind a reverse proxy. Redis consumer groups automatically load-balance the click-event stream across all consumers.
 - **Consumer isolation:** the Redis Streams consumer currently runs in-process with FastAPI. Splitting it into a dedicated worker service would let the redirect dyno and analytics worker scale independently — same `XREADGROUP` flow, just a separate process.
 - **Data retention:** add a nightly cleanup job to delete expired URL rows (`expires_at < now() - interval '7 days'`) and aged click events (e.g. `occurred_at < now() - interval '90 days'`) to keep Postgres lean.
