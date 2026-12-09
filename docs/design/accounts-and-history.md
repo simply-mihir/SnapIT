@@ -30,3 +30,5 @@ as before.
 ## Out of scope (for now)
 Password reset by email, email verification, deleting links, claiming old
 anonymous links.
+
+<!-- netlify skip-rule test -->
