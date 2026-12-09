@@ -723,6 +723,7 @@ Backend (`backend/.env.example`):
 | `BASE_URL` | Public origin used to build returned short URLs |
 | `CORS_ORIGINS` | Comma-separated allowed frontend origins |
 | `RATE_LIMIT_MAX_REQUESTS` / `RATE_LIMIT_WINDOW_SECONDS` | Per-IP throttle |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` / `DB_POOL_TIMEOUT` | SQLAlchemy connection pool (defaults `10` / `20` / `30` s). Lower them if your database caps connections, as Supabase's free tier does |
 | `CACHE_DEFAULT_TTL` | Default Redis TTL for cached URLs (seconds) |
 | `JWT_SECRET` | **Required outside development**, at least 32 characters (the app refuses to boot otherwise, whatever `APP_ENV` says about the default). e.g. `openssl rand -hex 32` |
 | `TRUSTED_PROXY_COUNT` | Reverse proxies in front of the app (default `1`). The client IP is the Nth entry from the right of `X-Forwarded-For`. **On Render use `3`** (its requests arrive as `client, Cloudflare edge, Render proxy`). Use `0` to ignore the header |
@@ -732,6 +733,7 @@ Backend (`backend/.env.example`):
 | `FRONTEND_URL` | Public frontend origin used for the links inside emails (e.g. `https://your-site.netlify.app`) |
 | `SAFE_BROWSING_API_KEY` | Optional Google Safe Browsing key. When set, destinations flagged as malware / phishing are refused at creation (fails open if the API is down) |
 | `REPORT_BLOCK_THRESHOLD` | Distinct reporters needed to block a link automatically (default `5`) |
+| `REPORT_RATE_LIMIT_MAX_REQUESTS` | Max abuse reports per IP per rate-limit window (default `5`) |
 | `CLICK_RETENTION_DAYS` | Click events older than this are deleted daily (default `90`, `0` keeps everything) |
 | `GOOGLE_CLIENT_ID` | Optional. Google OAuth *Web* client ID; enables "Continue with Google". Add your Netlify URL under *Authorized JavaScript origins* |
 | `JWT_EXPIRE_DAYS` | Session lifetime in days (default `30`) |
