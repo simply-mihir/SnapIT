@@ -110,7 +110,7 @@ export default function LoginPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            <Field label="Username" hint={isLogin ? "Or your Google email." : "3-32 chars."}>
+            <Field label="Username" hint={isLogin ? undefined : "3-32 chars."}>
               <input
                 type="text"
                 required
