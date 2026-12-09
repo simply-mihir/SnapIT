@@ -9,7 +9,7 @@ Indexes:
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, func, true
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -47,6 +47,14 @@ class URL(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
+
+    # Removed after repeated abuse reports; the owner cannot resume it.
+    is_blocked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    # sha256 of the secret handed to the (anonymous) creator, so they can later
+    # prove ownership and claim the link into an account. Cleared once claimed.
+    claim_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     __table_args__ = (
         Index("ix_urls_expires_at", "expires_at"),

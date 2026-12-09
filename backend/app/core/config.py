@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # Abuse controls. Comma-separated hostnames; subdomains are blocked too.
     BLOCKED_DOMAINS: str = Field(default="")
 
+    # Google Safe Browsing API key (optional). When set, destinations flagged as
+    # malware / phishing are refused at creation time. Fails open on API errors.
+    SAFE_BROWSING_API_KEY: str = Field(default="")
+
+    # Distinct reporters needed before a link is blocked automatically.
+    REPORT_BLOCK_THRESHOLD: int = Field(default=5)
+    REPORT_RATE_LIMIT_MAX_REQUESTS: int = Field(default=5)
+
     # Delete click events older than this many days (0 = keep forever).
     CLICK_RETENTION_DAYS: int = Field(default=90)
 

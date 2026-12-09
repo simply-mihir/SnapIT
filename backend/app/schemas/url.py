@@ -88,6 +88,9 @@ class ShortenResponse(BaseModel):
     custom_alias: Optional[str] = None
     created_at: datetime
     expires_at: Optional[datetime] = None
+    # Anonymous links only: a secret shown once, kept by the browser, so the
+    # creator can later claim the link into an account. Never stored in plain.
+    claim_token: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

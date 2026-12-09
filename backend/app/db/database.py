@@ -86,7 +86,7 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_db() -> None:
-    from app.models import ClickEvent, URL, User  # noqa: F401
+    from app.models import ClickEvent, LinkReport, URL, User  # noqa: F401
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         if conn.dialect.name == "postgresql":
@@ -106,10 +106,16 @@ async def init_db() -> None:
             # Supabase exposes public tables over its REST API; lock the new
             # table down so the anon key can never read password hashes.
             await conn.exec_driver_sql(
+                "ALTER TABLE urls ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+            await conn.exec_driver_sql(
+                "ALTER TABLE urls ADD COLUMN IF NOT EXISTS claim_token_hash VARCHAR(64)"
+            )
+            await conn.exec_driver_sql(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER "
                 "NOT NULL DEFAULT 0"
             )
             # Lock down every table: the backend's own role bypasses RLS, while
             # Supabase's public REST API (anon/authenticated roles) gets nothing.
-            for table in ("users", "urls", "click_events"):
+            for table in ("users", "urls", "click_events", "link_reports"):
                 await conn.exec_driver_sql(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")

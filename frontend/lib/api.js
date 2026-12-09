@@ -44,3 +44,30 @@ export async function api(path, { method = "GET", body, token } = {}) {
   }
   return data;
 }
+
+// ---- Claim tokens: proof that this browser created an anonymous link ----
+const CLAIMS_KEY = "snapit_claims";
+
+export function getClaims() {
+  try {
+    return JSON.parse(window.localStorage.getItem(CLAIMS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function saveClaim(shortId, token) {
+  try {
+    const all = getClaims();
+    all[shortId] = token;
+    window.localStorage.setItem(CLAIMS_KEY, JSON.stringify(all));
+  } catch {}
+}
+
+export function removeClaims(shortIds) {
+  try {
+    const all = getClaims();
+    shortIds.forEach((id) => delete all[id]);
+    window.localStorage.setItem(CLAIMS_KEY, JSON.stringify(all));
+  } catch {}
+}

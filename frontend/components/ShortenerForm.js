@@ -2,7 +2,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { QRCodeCanvas } from "qrcode.react";
 import { useAuth } from "../context/AuthContext";
-import { API_URL } from "../lib/api";
+import { API_URL, saveClaim } from "../lib/api";
 
 const EXPIRY_UNITS = [
   { id: "minutes", label: "Min", hint: "minutes", max: 525600 },
@@ -51,6 +51,8 @@ export default function ShortenerForm() {
       if (!res.ok) {
         throw new Error(body.detail || `Request failed (${res.status})`);
       }
+      // Anonymous creators keep a secret so they can claim the link after signing in.
+      if (body.claim_token) saveClaim(body.short_id, body.claim_token);
       setResult(body);
     } catch (err) {
       setError(err.message || "Something went wrong.");

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api, getStoredToken, storeToken } from "../lib/api";
+import { api, getClaims, getStoredToken, removeClaims, storeToken } from "../lib/api";
 
 const AuthContext = createContext(null);
 
@@ -31,6 +31,16 @@ export function AuthProvider({ children }) {
       })
       .finally(() => setReady(true));
   }, []);
+
+  // Once signed in, adopt any links this browser created anonymously.
+  useEffect(() => {
+    if (!token) return;
+    const claims = Object.entries(getClaims()).map(([short_id, t]) => ({ short_id, token: t }));
+    if (claims.length === 0) return;
+    api("/api/links/claim", { method: "POST", token, body: { claims: claims.slice(0, 50) } })
+      .then((r) => removeClaims(r.claimed))
+      .catch(() => {});
+  }, [token]);
 
   const signIn = useCallback((authResponse) => {
     storeToken(authResponse.access_token);

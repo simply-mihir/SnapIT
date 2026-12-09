@@ -1,6 +1,8 @@
 """
 Shortening + analytics routes (mounted under /api).
 """
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.config import settings
@@ -9,6 +11,7 @@ from app.core.exceptions import (
     InvalidAliasError,
     InvalidURLError,
     RateLimitExceededError,
+    URLDisabledError,
     URLNotFoundError,
 )
 from typing import Optional
@@ -22,7 +25,7 @@ from app.routes.deps import (
 )
 from app.schemas.url import ShortenRequest, ShortenResponse, URLAnalytics
 from app.services.cache import CacheClient, get_cache
-from app.services.rate_limiter import get_rate_limiter
+from app.services.rate_limiter import RateLimiter, get_rate_limiter
 from app.services.url_service import URLService
 
 from app.schemas.url import (
@@ -88,6 +91,7 @@ async def shorten(
         custom_alias=url.custom_alias,
         created_at=url.created_at,
         expires_at=url.expires_at,
+        claim_token=getattr(url, "claim_token", None),
     )
 
 
@@ -142,7 +146,14 @@ async def analytics(
 
 # ----- Accounts: history + pause/resume (signed-in users only) -----
 
-from app.schemas.auth import LinkListResponse, LinkOut, LinkUpdateRequest  # noqa: E402
+from app.schemas.auth import (  # noqa: E402
+    ClaimRequest,
+    ClaimResponse,
+    LinkListResponse,
+    LinkOut,
+    LinkUpdateRequest,
+    ReportRequest,
+)
 
 
 def _link_out(url) -> LinkOut:
@@ -157,6 +168,7 @@ def _link_out(url) -> LinkOut:
         last_accessed_at=url.last_accessed_at,
         is_active=url.is_active,
         is_expired=url.is_expired(),
+        is_blocked=url.is_blocked,
     )
 
 
@@ -185,7 +197,46 @@ async def update_link(
         url = await service.set_active(short_id, user.id, payload.is_active)
     except URLNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except URLDisabledError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     return _link_out(url)
+
+
+@router.post("/links/claim", response_model=ClaimResponse)
+async def claim_links(
+    payload: ClaimRequest,
+    user: User = Depends(get_current_user),
+    service: URLService = Depends(get_url_service),
+) -> ClaimResponse:
+    """Attach links you created anonymously (proved by their claim tokens) to your account."""
+    claimed = await service.claim_links(user.id, [(c.short_id, c.token) for c in payload.claims])
+    return ClaimResponse(claimed=claimed)
+
+
+@router.post("/report", status_code=202)
+async def report_link(
+    payload: ReportRequest,
+    request: Request,
+    service: URLService = Depends(get_url_service),
+    cache: CacheClient = Depends(get_cache),
+) -> dict:
+    """Report a short link as abusive. Anyone can; rate-limited per IP."""
+    ip = get_client_ip(request)
+    limiter = RateLimiter(
+        cache=cache,
+        max_requests=settings.REPORT_RATE_LIMIT_MAX_REQUESTS,
+        window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
+    )
+    try:
+        await limiter.check(f"report:{ip}")
+    except RateLimitExceededError as e:
+        raise HTTPException(status_code=429, detail=str(e), headers={"Retry-After": str(e.retry_after)})
+    reporter = hashlib.sha256(f"{settings.JWT_SECRET}:{ip}".encode()).hexdigest()[:32]
+    try:
+        await service.report_link(payload.short_id.strip(), payload.reason, payload.details, reporter)
+    except URLNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"status": "received"}
 
 
 @router.delete("/links/{short_id}", status_code=204)

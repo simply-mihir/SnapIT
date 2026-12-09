@@ -6,6 +6,8 @@ import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 import { ErrorBox, Eyebrow, Spinner, cardCls, smallBtnCls } from "../components/ui";
 
+const PAGE = 50;
+
 function fmtDate(iso) {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
@@ -17,6 +19,8 @@ export default function HistoryPage() {
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [query, setQuery] = useState("");
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   // Accounts are optional, but this page needs one.
   useEffect(() => {
@@ -26,8 +30,9 @@ export default function HistoryPage() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const data = await api("/api/me/links", { token });
+      const data = await api(`/api/me/links?limit=${PAGE}&offset=0`, { token });
       setLinks(data.items);
+      setTotal(data.total);
     } catch (err) {
       if (err.status === 401) router.replace("/login");
       else setError(err.message);
@@ -37,6 +42,19 @@ export default function HistoryPage() {
   useEffect(() => {
     if (token) load();
   }, [token, load]);
+
+  async function loadMore() {
+    setLoadingMore(true);
+    try {
+      const data = await api(`/api/me/links?limit=${PAGE}&offset=${links.length}`, { token });
+      setLinks((ls) => [...ls, ...data.items]);
+      setTotal(data.total);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function toggle(link) {
     setBusyId(link.short_id);
@@ -62,6 +80,7 @@ export default function HistoryPage() {
     try {
       await api(`/api/links/${encodeURIComponent(link.short_id)}`, { method: "DELETE", token });
       setLinks((ls) => ls.filter((l) => l.short_id !== link.short_id));
+      setTotal((t) => Math.max(0, t - 1));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -146,6 +165,13 @@ export default function HistoryPage() {
           {shown.length === 0 && (
             <p className="py-8 text-center text-sm text-ink-700/60 dark:text-cream-100/50">No links match your search.</p>
           )}
+          {links.length < total && (
+            <div className="mt-5 flex justify-center">
+              <button onClick={loadMore} disabled={loadingMore} className={smallBtnCls}>
+                {loadingMore ? <Spinner size={14} /> : `Load more (${total - links.length} left)`}
+              </button>
+            </div>
+          )}
           <p className="mt-8 text-center text-xs text-ink-700/50 dark:text-cream-100/40">
             <button onClick={signOutEverywhere} className="underline underline-offset-4 hover:text-ink-900 dark:hover:text-cream-50">
               Sign out on all devices
@@ -159,7 +185,7 @@ export default function HistoryPage() {
 
 function LinkRow({ link, busy, onToggle, onDelete }) {
   const [copied, setCopied] = useState(false);
-  const dimmed = !link.is_active || link.is_expired;
+  const dimmed = !link.is_active || link.is_expired || link.is_blocked;
 
   async function copy() {
     try {
@@ -195,7 +221,7 @@ function LinkRow({ link, busy, onToggle, onDelete }) {
           </button>
           <button
             onClick={onToggle}
-            disabled={busy}
+            disabled={busy || link.is_blocked}
             aria-label={link.is_active ? "Pause link" : "Resume link"}
             className={smallBtnCls + " min-w-[84px] justify-center"}
           >
@@ -220,7 +246,11 @@ function StatusChip({ link }) {
   let label = "Active";
   let cls = "border-accent/40 text-accent-deep dark:text-accent-soft bg-accent/10";
   let dot = "bg-accent";
-  if (link.is_expired) {
+  if (link.is_blocked) {
+    label = "Removed";
+    cls = "border-red-500/30 text-red-700 dark:text-red-300 bg-red-500/5";
+    dot = "bg-red-500";
+  } else if (link.is_expired) {
     label = "Expired";
     cls = "border-red-500/30 text-red-700 dark:text-red-300 bg-red-500/5";
     dot = "bg-red-500";

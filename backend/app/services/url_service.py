@@ -5,6 +5,9 @@ Keeping this separate from routes makes it trivially unit-testable and
 allows us to swap transports later (CLI, gRPC, worker job) without
 touching the core logic.
 """
+import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlparse
@@ -30,7 +33,9 @@ from app.core.utils import (
     target_host_problem,
 )
 from app.models.url import URL
+from app.services import safe_browsing
 from app.services.cache import CacheClient
+from app.models.report import LinkReport
 
 from app.models.click_event import ClickEvent
 
@@ -67,6 +72,8 @@ class URLService:
         )
         if problem:
             raise InvalidURLError(problem)
+        if await safe_browsing.is_unsafe(original_url):
+            raise InvalidURLError("This destination was flagged as unsafe (malware or phishing).")
 
         if custom_alias is not None:
             if not is_valid_alias(custom_alias):
@@ -85,7 +92,10 @@ class URLService:
 
         short_id = custom_alias or await self._generate_unique_short_id()
 
+        claim_token = secrets.token_urlsafe(24) if user_id is None else None
+
         url = URL(
+            claim_token_hash=hashlib.sha256(claim_token.encode()).hexdigest() if claim_token else None,
             original_url=original_url,
             short_id=short_id,
             custom_alias=custom_alias,
@@ -107,6 +117,7 @@ class URLService:
             await self.db.commit()
 
         await self.db.refresh(url)
+        url.claim_token = claim_token  # plain secret, returned once, never stored
 
         # Warm the cache; TTL aligned with expiration if set.
         ttl = self._cache_ttl_for(url)
@@ -139,6 +150,8 @@ class URLService:
             raise URLNotFoundError(f"Short URL '{short_id}' not found.")
 
         # Step 3: paused by owner (never cached, so resuming is instant too).
+        if url.is_blocked:
+            raise URLDisabledError(f"Short URL '{short_id}' was removed after abuse reports.")
         if not url.is_active:
             raise URLDisabledError(f"Short URL '{short_id}' has been disabled.")
 
@@ -157,10 +170,10 @@ class URLService:
         # Ordering argument: pause commits, then deletes. Either our re-read sees
         # the pause (we delete), or it precedes the commit (their delete follows
         # our write).
-        still_active = (
-            await self.db.execute(select(URL.is_active).where(URL.id == url.id))
-        ).scalar_one_or_none()
-        if not still_active:
+        flags = (
+            await self.db.execute(select(URL.is_active, URL.is_blocked).where(URL.id == url.id))
+        ).first()
+        if flags is None or not flags[0] or flags[1]:
             await self.cache.delete_url(url.short_id)
             if url.custom_alias and url.custom_alias != url.short_id:
                 await self.cache.delete_url(url.custom_alias)
@@ -194,6 +207,8 @@ class URLService:
         url = await self._find_by_short_id_or_alias(short_id)
         if url is None or url.user_id != user_id:
             raise URLNotFoundError(f"Short URL '{short_id}' not found.")
+        if url.is_blocked:
+            raise URLDisabledError("This link was removed after abuse reports and cannot be resumed.")
         url.is_active = is_active
         await self.db.commit()
         # The redirect hot path reads Redis first: drop the entry so a paused
@@ -203,12 +218,65 @@ class URLService:
             await self.cache.delete_url(url.custom_alias)
         return url
 
+    async def claim_links(self, user_id: int, claims: list[tuple[str, str]]) -> list[str]:
+        """
+        Attach anonymous links to an account when the caller proves they created
+        them (the secret returned at creation). Wrong tokens are skipped silently.
+        """
+        claimed: list[str] = []
+        for short_id, token in claims:
+            url = await self._find_by_short_id_or_alias(short_id)
+            if url is None or url.user_id is not None or not url.claim_token_hash:
+                continue
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            if hmac.compare_digest(digest, url.claim_token_hash):
+                url.user_id = user_id
+                url.claim_token_hash = None
+                claimed.append(url.short_id)
+        if claimed:
+            await self.db.commit()
+        return claimed
+
+    async def report_link(self, short_id: str, reason: str, details: Optional[str], reporter_hash: str) -> bool:
+        """
+        File an abuse report. Returns True if this report tipped the link into
+        the blocked state. One report per reporter per link.
+        """
+        url = await self._find_by_short_id_or_alias(short_id)
+        if url is None:
+            raise URLNotFoundError(f"Short URL '{short_id}' not found.")
+        dup = (
+            await self.db.execute(
+                select(func.count()).select_from(LinkReport).where(
+                    LinkReport.short_id == url.short_id, LinkReport.reporter_hash == reporter_hash
+                )
+            )
+        ).scalar_one()
+        if dup:
+            return False
+        self.db.add(LinkReport(short_id=url.short_id, reason=reason, details=details, reporter_hash=reporter_hash))
+        await self.db.commit()
+        reporters = (
+            await self.db.execute(
+                select(func.count(func.distinct(LinkReport.reporter_hash))).where(LinkReport.short_id == url.short_id)
+            )
+        ).scalar_one()
+        if reporters >= settings.REPORT_BLOCK_THRESHOLD and not url.is_blocked:
+            url.is_blocked = True
+            await self.db.commit()
+            await self.cache.delete_url(url.short_id)
+            if url.custom_alias and url.custom_alias != url.short_id:
+                await self.cache.delete_url(url.custom_alias)
+            return True
+        return False
+
     async def delete_link(self, short_id: str, user_id: int) -> None:
         """Permanently delete one of your links (and, via cascade, its clicks)."""
         url = await self._find_by_short_id_or_alias(short_id)
         if url is None or url.user_id != user_id:
             raise URLNotFoundError(f"Short URL '{short_id}' not found.")
         sid, alias = url.short_id, url.custom_alias
+        await self.db.execute(delete(LinkReport).where(LinkReport.short_id == sid))
         await self.db.execute(delete(ClickEvent).where(ClickEvent.short_id == sid))
         await self.db.delete(url)
         await self.db.commit()

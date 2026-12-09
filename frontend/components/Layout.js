@@ -64,9 +64,15 @@ export default function Layout({ children, width = "max-w-xl" }) {
           </div>
         </nav>
 
-        <section className="flex-1 flex justify-center px-6 sm:px-10 pb-16">
+        <section className="flex-1 flex justify-center px-6 sm:px-10 pb-10">
           <div className={`w-full ${width}`}>{children}</div>
         </section>
+
+        <footer className="pb-8 text-center text-xs text-ink-700/60 dark:text-cream-100/50">
+          <Link href="/report" className="underline underline-offset-4 hover:text-ink-900 dark:hover:text-cream-50">
+            Report a link
+          </Link>
+        </footer>
       </main>
     </div>
   );

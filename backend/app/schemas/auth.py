@@ -1,7 +1,7 @@
 """Schemas for auth + link-history endpoints."""
 import re
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -58,6 +58,7 @@ class LinkOut(BaseModel):
     last_accessed_at: Optional[datetime] = None
     is_active: bool
     is_expired: bool
+    is_blocked: bool = False
 
 
 class LinkListResponse(BaseModel):
@@ -67,3 +68,22 @@ class LinkListResponse(BaseModel):
 
 class LinkUpdateRequest(BaseModel):
     is_active: bool
+
+
+class ClaimItem(BaseModel):
+    short_id: str = Field(..., max_length=64)
+    token: str = Field(..., max_length=128)
+
+
+class ClaimRequest(BaseModel):
+    claims: list[ClaimItem] = Field(..., max_length=50)
+
+
+class ClaimResponse(BaseModel):
+    claimed: list[str]
+
+
+class ReportRequest(BaseModel):
+    short_id: str = Field(..., min_length=1, max_length=64)
+    reason: Literal["phishing", "malware", "spam", "illegal", "other"]
+    details: Optional[str] = Field(default=None, max_length=500)

@@ -193,3 +193,91 @@ async def test_old_click_events_are_purged(app_client, monkeypatch):
     assert await purge_old_clicks() == 1
     async with db_mod.AsyncSessionLocal() as s:
         assert (await s.execute(select(func.count()).select_from(ClickEvent))).scalar_one() == 1
+
+
+# ----- claiming anonymous links -----
+
+async def test_claim_anonymous_link_with_token(app_client):
+    anon = await app_client.post("/api/shorten", json={"original_url": "https://example.com/claim"})
+    body = anon.json()
+    assert body["claim_token"]
+    h = await _register(app_client, "claimer")
+    other = await _register(app_client, "other")
+
+    bad = await app_client.post("/api/links/claim", json={"claims": [{"short_id": body["short_id"], "token": "wrong"}]}, headers=h)
+    assert bad.json() == {"claimed": []}
+    assert (await app_client.post("/api/links/claim", json={"claims": []})).status_code == 401
+
+    ok = await app_client.post("/api/links/claim", json={"claims": [{"short_id": body["short_id"], "token": body["claim_token"]}]}, headers=h)
+    assert ok.json() == {"claimed": [body["short_id"]]}
+    assert (await app_client.get("/api/me/links", headers=h)).json()["total"] == 1
+    # The token is single-use: nobody else can claim it afterwards.
+    again = await app_client.post("/api/links/claim", json={"claims": [{"short_id": body["short_id"], "token": body["claim_token"]}]}, headers=other)
+    assert again.json() == {"claimed": []}
+
+
+async def test_signed_in_links_have_no_claim_token(app_client):
+    h = await _register(app_client, "owner2")
+    r = await app_client.post("/api/shorten", json={"original_url": "https://example.com/o"}, headers=h)
+    assert r.json()["claim_token"] is None
+
+
+# ----- safe browsing -----
+
+async def test_unsafe_destination_rejected_and_fails_open(app_client, monkeypatch):
+    from app.core.config import settings
+    from app.services import safe_browsing
+
+    monkeypatch.setattr(settings, "SAFE_BROWSING_API_KEY", "k")
+
+    class Resp:
+        def __init__(self, code, data): self.status_code, self._d = code, data
+        def json(self): return self._d
+
+    def client_factory(resp=None, boom=False):
+        class C:
+            def __init__(self, *a, **k): ...
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): ...
+            async def post(self, *a, **k):
+                if boom: raise RuntimeError("down")
+                return resp
+        return C
+
+    monkeypatch.setattr(safe_browsing.httpx, "AsyncClient", client_factory(Resp(200, {"matches": [{"threatType": "MALWARE"}]})))
+    assert (await app_client.post("/api/shorten", json={"original_url": "https://bad.example/x"})).status_code == 400
+    monkeypatch.setattr(safe_browsing.httpx, "AsyncClient", client_factory(Resp(200, {})))
+    assert (await app_client.post("/api/shorten", json={"original_url": "https://good.example/x"})).status_code == 201
+    monkeypatch.setattr(safe_browsing.httpx, "AsyncClient", client_factory(boom=True))
+    assert (await app_client.post("/api/shorten", json={"original_url": "https://ok.example/y"})).status_code == 201
+
+
+# ----- abuse reports -----
+
+async def test_reports_block_link_after_threshold(app_client, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "REPORT_BLOCK_THRESHOLD", 3)
+    owner = await _register(app_client, "owner3")
+    sid = (await app_client.post("/api/shorten", json={"original_url": "https://example.com/rep"}, headers=owner)).json()["short_id"]
+    assert (await app_client.get(f"/{sid}", follow_redirects=False)).status_code == 302  # also warms cache
+
+    def rep(ip):
+        return app_client.post("/api/report", json={"short_id": sid, "reason": "phishing"}, headers={"x-forwarded-for": f"x, {ip}"})
+
+    assert (await rep("1.1.1.1")).status_code == 202
+    assert (await rep("1.1.1.1")).status_code == 202  # same reporter counts once
+    assert (await app_client.get(f"/{sid}", follow_redirects=False)).status_code == 302
+    await rep("2.2.2.2")
+    await rep("3.3.3.3")
+    assert (await app_client.get(f"/{sid}", follow_redirects=False)).status_code == 403
+
+    r = await app_client.patch(f"/api/links/{sid}", json={"is_active": True}, headers=owner)
+    assert r.status_code == 403  # owner can't resume a blocked link
+    items = (await app_client.get("/api/me/links", headers=owner)).json()["items"]
+    assert items[0]["is_blocked"] is True
+
+
+async def test_report_unknown_link_and_validation(app_client):
+    assert (await app_client.post("/api/report", json={"short_id": "nope", "reason": "spam"})).status_code == 404
+    assert (await app_client.post("/api/report", json={"short_id": "nope", "reason": "bogus"})).status_code == 422
