@@ -198,7 +198,7 @@ function LinkRow({ link, busy, onToggle, onDelete }) {
   return (
     <li className={cardCls + " p-4 sm:p-5"}>
       <div className="flex flex-wrap items-center gap-3">
-        <div className={"min-w-0 flex-1 " + (dimmed ? "opacity-60" : "")}>
+        <div className={"min-w-0 basis-full sm:basis-0 sm:flex-1 " + (dimmed ? "opacity-60" : "")}>
           <div className="flex items-center gap-2.5">
             <a
               href={link.short_url}

@@ -25,7 +25,7 @@ export const pillCls =
 
 export const smallBtnCls =
   "shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-ink-900/15 dark:border-cream-100/15 " +
-  "bg-cream-50/80 dark:bg-ink-800/80 px-3 py-2 text-xs font-medium " +
+  "bg-cream-50/80 dark:bg-ink-800/80 px-3 py-2.5 sm:py-2 text-xs font-medium " +
   "hover:bg-cream-100 dark:hover:bg-ink-700 transition-all disabled:opacity-40 disabled:cursor-not-allowed";
 
 export function Field({ label, hint, children }) {
